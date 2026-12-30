@@ -87,8 +87,8 @@ priv fn empujar(mut reactor: http.Reactor, t: http.SocketTransport, mut e: Entre
     .Fin
 }
 
-/// Con mala red, 8 MB tardan.
-priv const PETICION_MS: u64 = 300_000
+/// Lo mismo que espera el PC por un tramo: con mala red, 8 MB tardan. Quien deja de mandar se corta antes.
+priv const PETICION_MS: u64 = 1_800_000
 /// Un navegador en pausa deja de leer; pasado este rato pedirá otra vez lo que le falte.
 priv const LECTURA_MS: u64 = 60_000
 
