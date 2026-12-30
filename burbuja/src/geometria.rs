@@ -143,23 +143,59 @@ fn acotar_diametro(diametro: f64, zona: Rect) -> f64 {
 pub enum Lado {
     Debajo,
     Encima,
+    /// Se graba con la zona: no hay sitio fuera.
+    Dentro,
 }
 
-/// Sitio de la barra fuera de la zona: debajo, si no cabe encima, y si tampoco, ninguno.
-pub fn colocar_barra(zona: Rect, monitor: Rect, ancho: i32, alto: i32) -> Option<(Lado, i32, i32)> {
-    if ancho > monitor.ancho {
-        return None;
-    }
-    let x = (zona.x + (zona.ancho - ancho) / 2).clamp(monitor.x, monitor.derecha() - ancho);
-    let debajo = zona.abajo() + HUECO_BARRA;
-    let encima = zona.y - HUECO_BARRA - alto;
-    if debajo + alto <= monitor.abajo() {
-        Some((Lado::Debajo, x, debajo))
-    } else if encima >= monitor.y {
-        Some((Lado::Encima, x, encima))
-    } else {
-        None
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Talla {
+    pub ancho: i32,
+    pub alto: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sitio {
+    pub lado: Lado,
+    pub compacta: bool,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Siempre hay sitio para la barra: fuera de la zona si cabe, aunque sea compacta y pegada a ella,
+/// y si no, dentro.
+pub fn colocar_barra(zona: Rect, monitor: Rect, normal: Talla, compacta: Talla) -> Sitio {
+    let fuera = |talla: Talla, hueco: i32, compacta: bool| {
+        let debajo = zona.abajo() + hueco;
+        let encima = zona.y - hueco - talla.alto;
+        let (lado, y) = if debajo + talla.alto <= monitor.abajo() {
+            (Lado::Debajo, debajo)
+        } else if encima >= monitor.y {
+            (Lado::Encima, encima)
+        } else {
+            return None;
+        };
+        let x = centrar(zona, monitor, talla.ancho);
+        Some(Sitio {
+            lado,
+            compacta,
+            x,
+            y,
+        })
+    };
+    fuera(normal, HUECO_BARRA, false)
+        .or_else(|| fuera(compacta, 0, true))
+        .unwrap_or_else(|| Sitio {
+            lado: Lado::Dentro,
+            compacta: false,
+            x: centrar(zona, monitor, normal.ancho),
+            y: (zona.abajo() - HUECO_BARRA - normal.alto).max(monitor.y),
+        })
+}
+
+fn centrar(zona: Rect, monitor: Rect, ancho: i32) -> i32 {
+    (zona.x + (zona.ancho - ancho) / 2)
+        .min(monitor.derecha() - ancho)
+        .max(monitor.x)
 }
 
 #[cfg(test)]
@@ -262,34 +298,50 @@ mod pruebas {
         assert!(!dentro(10, 10) && !dentro(190, 190));
     }
 
+    const NORMAL: Talla = Talla {
+        ancho: 300,
+        alto: 48,
+    };
+    const COMPACTA: Talla = Talla {
+        ancho: 240,
+        alto: 30,
+    };
+
     #[test]
-    fn la_barra_va_debajo_encima_o_en_ningun_sitio() {
-        let coloca = |z: &str| colocar_barra(zona(z), MONITOR, 300, 48);
-        assert_eq!(coloca("900x560+200+200"), Some((Lado::Debajo, 500, 772)));
-        assert_eq!(coloca("900x560+200+880"), Some((Lado::Encima, 500, 820)));
-        assert_eq!(coloca("2560x1440+0+0"), None);
-        assert_eq!(coloca("100x100+0+0"), Some((Lado::Debajo, 0, 112)));
-        assert_eq!(coloca("100x100+2460+0"), Some((Lado::Debajo, 2260, 112)));
+    fn la_barra_siempre_tiene_sitio() {
+        let coloca = |z: &str| {
+            let s = colocar_barra(zona(z), MONITOR, NORMAL, COMPACTA);
+            (s.lado, s.compacta, s.x, s.y)
+        };
+        assert_eq!(coloca("900x560+200+200"), (Lado::Debajo, false, 500, 772));
+        assert_eq!(coloca("900x560+200+880"), (Lado::Encima, false, 500, 820));
+        assert_eq!(coloca("100x100+0+0"), (Lado::Debajo, false, 0, 112));
+        assert_eq!(coloca("100x100+2460+0"), (Lado::Debajo, false, 2260, 112));
+        // Una ventana a todo lo que deja la barra de Omarchy.
+        assert_eq!(coloca("2540x1400+10+30"), (Lado::Encima, true, 1160, 0));
+        assert_eq!(coloca("2560x1440+0+0"), (Lado::Dentro, false, 1130, 1380));
     }
 
     #[test]
-    fn la_barra_nunca_pisa_la_zona() {
+    fn la_barra_solo_pisa_la_zona_si_va_dentro() {
         for y in (0..1440).step_by(7) {
-            for alto in [50, 400, 900, 1300] {
+            for alto in [50, 400, 900, 1300, 1400, 1440] {
                 let z = Rect {
                     x: 40,
                     y,
                     ancho: 700,
                     alto,
                 };
-                if let Some((_, x, y)) = colocar_barra(z, MONITOR, 300, 48) {
-                    let barra = Rect {
-                        x,
-                        y,
-                        ancho: 300,
-                        alto: 48,
-                    };
-                    assert_eq!(barra.interseccion(z), None);
+                let s = colocar_barra(z, MONITOR, NORMAL, COMPACTA);
+                let talla = if s.compacta { COMPACTA } else { NORMAL };
+                let barra = Rect {
+                    x: s.x,
+                    y: s.y,
+                    ancho: talla.ancho,
+                    alto: talla.alto,
+                };
+                assert_eq!(barra.interseccion(z).is_some(), s.lado == Lado::Dentro);
+                if s.lado != Lado::Dentro {
                     assert_eq!(barra.interseccion(MONITOR), Some(barra));
                 }
             }

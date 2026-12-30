@@ -92,8 +92,8 @@ priv fn buscar_camara(cfg: Config) -> str needs { std.sys.Process } {
 priv fn preparar_burbuja(p: Plan, s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, mut burbuja: Vec<Burbuja>) -> Option<Remate>
     needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process } {
     let abierta = match p.fuente {
-        .Pedazo(z) => abrir_burbuja(z, p.camara, true)
-        .Pantalla { z, .. } => abrir_burbuja(z, p.camara, false)
+        .Pedazo(z) => abrir_burbuja(z, p.camara)
+        .Pantalla { z, .. } => abrir_burbuja(z, p.camara)
         .Camara(_) => Option<Burbuja>.None
     }
     if move abierta is .Some(b) { burbuja.push(b) }

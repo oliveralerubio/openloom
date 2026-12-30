@@ -29,7 +29,8 @@ La captura y la compresión las hace `gpu-screen-recorder`, en la tarjeta gráfi
 |---|---|
 | Subir mientras se graba | Con `frag_keyframe+empty_moov+default_base_moof` el MP4 solo crece por el final: comprobado, cada copia parcial es prefijo exacto. Además sobrevive a un apagón |
 | Un archivo por video y tramos con posición | El servidor acepta un tramo solo si empieza donde termina lo que tiene. Repetir o reanudar es seguro y no hay trozos que ordenar |
-| Al cerrar, `ffmpeg -c copy +faststart` | Permite saltar a cualquier punto. No recomprime |
+| Al cerrar, `ffmpeg -c copy +faststart` | Permite saltar a cualquier punto. La imagen no se recomprime |
+| Al cerrar, el sonido se lleva a −16 LUFS | Los micrófonos graban muy bajo: la primera grabación real salió a −40 |
 | Fotograma clave cada segundo | Recortar en el servidor sin recomprimir, con un error máximo de 1 s |
 | Recortar borra de verdad | Lo quitado no queda en el servidor, tampoco en el texto: el resumen se vacía y una frase con más de 0,5 s fuera se quita entera. Cada recorte se apunta y se repite sobre el texto que llegue después. El original sigue en el PC |
 | La cámara la muestra `burbuja` y se graba como parte de la pantalla | Lo que ves es lo que sale, y puedes moverla |

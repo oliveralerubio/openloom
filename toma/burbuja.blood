@@ -14,9 +14,9 @@ pub enum Suceso { Lista, Contada, Pide { p: Pedido }, Dibujando { si: bool }, Er
 pub struct Evento { evento: str, que: Option<str>, texto: Option<str>, si: Option<bool> }
 
 /// `None` si no está instalada.
-priv fn abrir_burbuja(zona: Zona, camara: str, fuera: bool) -> Option<Burbuja> needs { std.sys.Process } {
+priv fn abrir_burbuja(zona: Zona, camara: str) -> Option<Burbuja> needs { std.sys.Process } {
     let orden = std.sys.command("burbuja")
-    for a in ["--zona", zona.texto(), "--controles", if fuera { "fuera" } else { "no" }] { std.sys.arg(mut orden, a) }
+    for a in ["--zona", zona.texto()] { std.sys.arg(mut orden, a) }
     if !camara.is_empty() { for a in ["--camara", camara.clone()] { std.sys.arg(mut orden, a) } }
     let opciones = std.sys.SpawnOptions.piped()
     opciones.stderr = .Null

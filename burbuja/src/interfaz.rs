@@ -10,7 +10,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::camara::{self, Cuadro, Fuente};
 use crate::emitir;
-use crate::geometria::{self, Circulo, Lado, Rect};
+use crate::geometria::{self, Circulo, Lado, Rect, Sitio, Talla};
 use crate::lienzo::Lienzo;
 use crate::protocolo::{Evento, Orden, Peticion};
 use crate::sesion::{Descarte, Fase, Sesion, reloj};
@@ -22,6 +22,8 @@ const ESPERA_LISTA: Duration = Duration::from_secs(4);
 const ESPERA_PISTA: Duration = Duration::from_millis(350);
 const ALTO_PISTA: i32 = 48;
 const HUECO_PISTA: i32 = 12;
+/// Lo que deja libre la barra de Omarchy sobre una ventana.
+const ALTO_COMPACTA: i32 = 30;
 const GROSOR_ARO: f32 = 3.0;
 const GROSOR_TRAZO: f32 = 5.0;
 const PASO_RUEDA: f64 = 20.0;
@@ -29,7 +31,6 @@ const PASO_RUEDA: f64 = 20.0;
 pub struct Opciones {
     pub zona: Rect,
     pub fuente: Option<Fuente>,
-    pub controles: bool,
 }
 
 enum Imagen {
@@ -68,7 +69,7 @@ pub struct Interfaz {
     capa_camara: Lienzo,
     capa_trazos: Lienzo,
     cuenta: gtk::Label,
-    barra: Option<Barra>,
+    barra: Barra,
     pendiente_lista: Cell<Option<Instant>>,
     desvaneciendo: Cell<bool>,
 }
@@ -131,10 +132,7 @@ impl Interfaz {
             capa_camara,
             capa_trazos,
             cuenta,
-            barra: opciones
-                .controles
-                .then(|| Barra::nueva(&monitor, area, zona))
-                .flatten(),
+            barra: Barra::nueva(&monitor, area, zona),
             pendiente_lista: Cell::new(Some(Instant::now())),
             desvaneciendo: Cell::new(false),
         });
@@ -147,9 +145,7 @@ impl Interfaz {
         ));
         interfaz.actualizar_entrada();
         interfaz.ventana.present();
-        if let Some(barra) = &interfaz.barra {
-            barra.ventana.present();
-        }
+        interfaz.barra.ventana.present();
         if let Some(fuente) = opciones.fuente {
             interfaz.conectar_camara(fuente);
         }
@@ -208,15 +204,13 @@ impl Interfaz {
             self.cuenta.set_label(&numero.to_string());
         }
         self.cuenta.set_visible(numero.is_some());
-        if let Some(barra) = &self.barra {
-            barra.mostrar(Vista {
-                tiempo: reloj(sesion.tiempo(ahora)),
-                corre: matches!(sesion.fase(), Fase::Grabando { .. }),
-                pausada: matches!(sesion.fase(), Fase::Pausada { .. }),
-                dibujando: self.escena.borrow().dibujando,
-                por_confirmar: sesion.por_confirmar(),
-            });
-        }
+        self.barra.mostrar(Vista {
+            tiempo: reloj(sesion.tiempo(ahora)),
+            corre: matches!(sesion.fase(), Fase::Grabando { .. }),
+            pausada: matches!(sesion.fase(), Fase::Pausada { .. }),
+            dibujando: self.escena.borrow().dibujando,
+            por_confirmar: sesion.por_confirmar(),
+        });
     }
 
     /// Solo pide cuadros al monitor mientras algún trazo se está borrando.
@@ -408,7 +402,7 @@ impl Interfaz {
     }
 
     fn conectar_barra(self: &Rc<Self>) {
-        let Some(barra) = &self.barra else { return };
+        let barra = &self.barra;
         for (boton, que) in [
             (&barra.parar, Peticion::Parar),
             (&barra.pausa, Peticion::Pausa),
@@ -605,7 +599,7 @@ struct Vista {
     por_confirmar: bool,
 }
 
-/// Controles fuera de la zona. Descartar va el último: al pedir confirmación crece hacia la
+/// Los controles. Descartar va el último: al pedir confirmación crece hacia la
 /// derecha y ningún otro botón se mueve bajo el ratón.
 struct Barra {
     ventana: gtk::Window,
@@ -620,7 +614,7 @@ struct Barra {
 }
 
 impl Barra {
-    fn nueva(monitor: &gdk::Monitor, area: Rect, zona: Rect) -> Option<Self> {
+    fn nueva(monitor: &gdk::Monitor, area: Rect, zona: Rect) -> Self {
         let boton = |icono: &str, texto: &str| {
             let boton = gtk::Button::builder()
                 .icon_name(icono)
@@ -663,18 +657,34 @@ impl Barra {
         ventana.set_child(Some(&caja));
 
         descartar.add_css_class("confirmar");
-        let (_, ancho_maximo, _, _) = caja.measure(gtk::Orientation::Horizontal, -1);
+        let ancho_maximo = medir(&caja).ancho;
         descartar.remove_css_class("confirmar");
         confirmar.set_visible(false);
-        let (_, ancho, _, _) = caja.measure(gtk::Orientation::Horizontal, -1);
-        let (_, alto, _, _) = caja.measure(gtk::Orientation::Vertical, -1);
-        let (lado, x, y) = geometria::colocar_barra(zona, area, ancho, alto)?;
+        let normal = medir(&caja);
+        // GTK no vuelve a medir por un cambio de clase: el alto compacto es el que fija el estilo.
+        let compacta = Talla {
+            alto: ALTO_COMPACTA,
+            ..normal
+        };
+        let Sitio {
+            lado,
+            compacta,
+            x,
+            y,
+        } = geometria::colocar_barra(zona, area, normal, compacta);
+        let alto = if compacta {
+            caja.add_css_class("compacta");
+            ALTO_COMPACTA
+        } else {
+            normal.alto
+        };
         let x = x.min(area.derecha() - ancho_maximo).max(area.x);
         situar(&ventana, area, x, y);
 
         let cabe_pista = match lado {
             Lado::Debajo => area.abajo() - (y + alto) >= ALTO_PISTA,
             Lado::Encima => y - area.y >= ALTO_PISTA,
+            Lado::Dentro => false,
         };
         if cabe_pista {
             poner_pistas(
@@ -683,7 +693,7 @@ impl Barra {
                 [&parar, &pausa, &reiniciar, &dibujar, &descartar],
             );
         }
-        Some(Barra {
+        Barra {
             ventana,
             tiempo,
             parar,
@@ -693,7 +703,7 @@ impl Barra {
             descartar,
             confirmar,
             vista: RefCell::new(None),
-        })
+        }
     }
 
     fn mostrar(&self, vista: Vista) {
@@ -744,6 +754,12 @@ impl Barra {
     }
 }
 
+fn medir(caja: &gtk::Box) -> Talla {
+    let (_, ancho, _, _) = caja.measure(gtk::Orientation::Horizontal, -1);
+    let (_, alto, _, _) = caja.measure(gtk::Orientation::Vertical, -1);
+    Talla { ancho, alto }
+}
+
 fn poner_clase(objeto: &impl IsA<gtk::Widget>, clase: &str, si: bool) {
     if si {
         objeto.add_css_class(clase);
@@ -769,7 +785,7 @@ fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 5]) {
         .can_target(false)
         .position(match lado {
             Lado::Debajo => gtk::PositionType::Bottom,
-            Lado::Encima => gtk::PositionType::Top,
+            Lado::Encima | Lado::Dentro => gtk::PositionType::Top,
         })
         .child(&texto)
         .build();
@@ -777,7 +793,7 @@ fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 5]) {
         0,
         match lado {
             Lado::Debajo => HUECO_PISTA,
-            Lado::Encima => -HUECO_PISTA,
+            Lado::Encima | Lado::Dentro => -HUECO_PISTA,
         },
     );
     pista.set_parent(caja);

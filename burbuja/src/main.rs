@@ -16,8 +16,7 @@ use camara::Fuente;
 use interfaz::{Interfaz, Opciones};
 use protocolo::{Evento, Orden};
 
-const USO: &str =
-    "burbuja --zona WxH+X+Y [--camara /dev/videoN | --fuente-de-prueba] [--controles fuera|no]";
+const USO: &str = "burbuja --zona WxH+X+Y [--camara /dev/videoN | --fuente-de-prueba]";
 
 /// Si ya nadie lee la salida, quien nos lanzó murió: terminar es lo correcto.
 pub fn emitir(evento: &Evento) {
@@ -86,7 +85,6 @@ fn iniciar(opciones: Opciones) -> Result<(), String> {
 fn leer_argumentos(mut argumentos: impl Iterator<Item = String>) -> Result<Opciones, String> {
     let mut zona = None;
     let mut fuente = None;
-    let mut controles = true;
     while let Some(argumento) = argumentos.next() {
         let mut valor = || {
             argumentos
@@ -97,20 +95,12 @@ fn leer_argumentos(mut argumentos: impl Iterator<Item = String>) -> Result<Opcio
             "--zona" => zona = Some(valor()?.parse()?),
             "--camara" => fuente = Some(Fuente::Camara(valor()?.into())),
             "--fuente-de-prueba" => fuente = Some(Fuente::Prueba),
-            "--controles" => {
-                controles = match valor()?.as_str() {
-                    "fuera" => true,
-                    "no" => false,
-                    otro => return Err(format!("--controles admite fuera o no, no «{otro}»")),
-                }
-            }
             otro => return Err(format!("opción desconocida: {otro}")),
         }
     }
     Ok(Opciones {
         zona: zona.ok_or("falta --zona WxH+X+Y")?,
         fuente,
-        controles,
     })
 }
 
@@ -124,12 +114,10 @@ mod pruebas {
 
     #[test]
     fn lee_los_argumentos_del_contrato() {
-        let o = leer("--zona 900x560+200+200 --camara /dev/video0 --controles no").unwrap();
+        let o = leer("--zona 900x560+200+200 --camara /dev/video0").unwrap();
         assert_eq!(o.zona.ancho, 900);
         assert_eq!(o.fuente, Some(Fuente::Camara("/dev/video0".into())));
-        assert!(!o.controles);
-        let o = leer("--zona 9x9+0+0").unwrap();
-        assert_eq!((o.fuente, o.controles), (None, true));
+        assert_eq!(leer("--zona 9x9+0+0").unwrap().fuente, None);
     }
 
     #[test]
@@ -139,7 +127,6 @@ mod pruebas {
             "--zona",
             "--zona 9x9",
             "--zona 9x9+0+0 --camara",
-            "--zona 9x9+0+0 --controles dentro",
             "--zona 9x9+0+0 --otra",
         ] {
             assert!(leer(texto).is_err(), "{texto}");

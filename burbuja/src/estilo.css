@@ -47,6 +47,17 @@ window.burbuja {
   -gtk-icon-size: 16px;
 }
 
+.barra.compacta {
+  padding: 0;
+  border-radius: 8px;
+}
+
+.barra.compacta button {
+  min-width: 34px;
+  min-height: 28px;
+  border-radius: 7px;
+}
+
 .barra button:hover {
   background: alpha(@TEXTO@, 0.14);
 }
