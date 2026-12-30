@@ -1,5 +1,5 @@
 /// La grabación en curso: elegir, contar, grabar y obedecer. La subida va en otro hilo.
-namespace toma
+namespace openloom
 
 pub enum Remate {
     Guardada { dir: str }
@@ -43,7 +43,7 @@ priv fn atender(s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd,
     suceso
 }
 
-/// Lanza el selector y espera. `None` si se cancela, desde él o con otro `toma`.
+/// Lanza el selector y espera. `None` si se cancela, desde él o con otro `openloom`.
 priv fn elegir(o: Opciones, monitores: Vec<Monitor>, s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd) -> Option<Fuente>
     needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process } fails { Falla } {
     let modo = match o.sitio {

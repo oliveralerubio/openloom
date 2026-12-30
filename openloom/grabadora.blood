@@ -1,5 +1,5 @@
 /// `gpu-screen-recorder` como proceso.
-namespace toma
+namespace openloom
 
 pub struct Grabadora { hijo: std.sys.IoChild, zocalo: str, registro: str }
 
@@ -7,7 +7,7 @@ pub struct Grabadora { hijo: std.sys.IoChild, zocalo: str, registro: str }
 const FORMATO: str = "movflags=frag_keyframe+empty_moov+default_base_moof+delay_moov;flush_packets=1"
 
 priv fn argumentos_grabadora(f: Fuente, encoger: bool, audio: Audio, archivo: str, zocalo: str) -> Vec<str> {
-    // Si toma muere, el núcleo le manda INT a la grabadora: cierra bien el archivo y no sigue grabando sola.
+    // Si openloom muere, el núcleo le manda INT a la grabadora: cierra bien el archivo y no sigue grabando sola.
     let a: Vec<str> = ["setpriv", "--pdeathsig", "INT", "gpu-screen-recorder", "-w"]
     a.push(match f {
         .Pedazo(z) => z.texto()

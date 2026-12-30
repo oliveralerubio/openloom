@@ -14,14 +14,14 @@ pub struct Config {
 pub struct MalaConfig { pub causa: str }
 
 pub fn Config.leer() -> Config needs { std.sys.Env } fails { MalaConfig } {
-    let clave = std.sys.Env.var("TOMA_CLAVE") ?? ""
-    if clave.len() < 32 { fail MalaConfig { causa: "TOMA_CLAVE debe tener al menos 32 caracteres" } }
-    let datos = std.sys.Env.var("TOMA_DATOS") ?? ""
-    if !datos.starts_with("/") { fail MalaConfig { causa: "TOMA_DATOS debe ser una carpeta con ruta completa" } }
-    let origen = std.sys.Env.var("TOMA_ORIGEN") ?? ""
-    if !es_web(origen) || origen.ends_with("/") { fail MalaConfig { causa: "TOMA_ORIGEN debe ser como https://videos.example.com, sin barra final" } }
-    let puerto = std.num.parse_u64(std.sys.Env.var("TOMA_PUERTO") ?? "") ?? 0
-    if puerto == 0 || puerto > 65535 { fail MalaConfig { causa: "TOMA_PUERTO debe ser un puerto" } }
+    let clave = std.sys.Env.var("OPENLOOM_CLAVE") ?? ""
+    if clave.len() < 32 { fail MalaConfig { causa: "OPENLOOM_CLAVE debe tener al menos 32 caracteres" } }
+    let datos = std.sys.Env.var("OPENLOOM_DATOS") ?? ""
+    if !datos.starts_with("/") { fail MalaConfig { causa: "OPENLOOM_DATOS debe ser una carpeta con ruta completa" } }
+    let origen = std.sys.Env.var("OPENLOOM_ORIGEN") ?? ""
+    if !es_web(origen) || origen.ends_with("/") { fail MalaConfig { causa: "OPENLOOM_ORIGEN debe ser como https://videos.example.com, sin barra final" } }
+    let puerto = std.num.parse_u64(std.sys.Env.var("OPENLOOM_PUERTO") ?? "") ?? 0
+    if puerto == 0 || puerto > 65535 { fail MalaConfig { causa: "OPENLOOM_PUERTO debe ser un puerto" } }
     Config { clave, datos, origen, puerto: puerto.to_u16() }
 }
 

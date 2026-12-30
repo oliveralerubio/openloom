@@ -1,5 +1,5 @@
 /// La subida como máquina de estados: qué toca ahora y qué cambia cada respuesta. Sin red ni disco.
-namespace toma
+namespace openloom
 
 @derive(Copy)
 pub enum Paso {
@@ -17,7 +17,7 @@ pub enum Paso {
 
 pub struct Respuesta {
     pub estado: u64
-    /// De la cabecera `Toma-Posicion`.
+    /// De la cabecera `OpenLoom-Posicion`.
     pub posicion: Option<u64> = .None
     pub cuerpo: str = ""
 }

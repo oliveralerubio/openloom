@@ -1,5 +1,5 @@
 /// Frases, título, resumen y capítulos con los modelos de este equipo.
-namespace toma
+namespace openloom
 
 const CONTEXTO: u64 = 16_384
 

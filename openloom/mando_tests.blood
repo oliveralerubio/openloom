@@ -1,4 +1,4 @@
-namespace toma
+namespace openloom
 
 priv fn orden(texto: str) -> str {
     let args: Vec<str> = if texto.is_empty() { [] } else { texto.split(" ") }

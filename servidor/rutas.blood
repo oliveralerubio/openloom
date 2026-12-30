@@ -52,7 +52,7 @@ priv fn no_existe() -> Negado { Negado { estado: 404, texto: "Este video no exis
 
 priv fn invalido(texto: str) -> Negado { Negado { estado: 422, texto: texto.clone() } }
 
-pub layer App.Toma(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, Disco, Intentos } {
+pub layer App.OpenLoom(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, Disco, Intentos } {
     let filas: Vec<(str, Fila)> = tabla()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {

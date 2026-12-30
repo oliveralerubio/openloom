@@ -32,7 +32,7 @@ priv fn documento(c: Cabeza, cuerpo: html.Html) -> str {
         <title>${c.titulo}</title>
         ${c.vista_previa}
         <link rel="icon" href="/estatico/icono.svg" type="image/svg+xml">
-        <link rel="stylesheet" href="/estatico/toma.css">
+        <link rel="stylesheet" href="/estatico/openloom.css">
         $guion
         </head>
         <body class="${c.clase}">
@@ -123,6 +123,6 @@ priv fn confirmacion() -> html.Html {
 
 priv fn marca() -> html.Html {
     html"""
-    <span class="marca-toma">${icono("marca")}toma</span>
+    <span class="marca-openloom">${icono("marca")}OpenLoom</span>
     """
 }

@@ -1,5 +1,5 @@
 Workspace {
-    members: ["nucleo", "base", "paginas", "servidor", "toma"]
+    members: ["nucleo", "base", "paginas", "servidor", "openloom"]
     toolchain: "0.0.28"
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

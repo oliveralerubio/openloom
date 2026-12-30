@@ -6,7 +6,7 @@ pub struct Estatico { pub tipo: str, pub bytes: Vec<u8> }
 /// `GET /estatico/{archivo}`.
 pub fn estatico(archivo: str) -> Option<Estatico> {
     match archivo {
-        "toma.css" => css(TOMA_CSS),
+        "openloom.css" => css(OPENLOOM_CSS),
         "icono.svg" => .Some(Estatico { tipo: "image/svg+xml", bytes: std.bytes.of_str(ICONO_SVG) }),
         "comun.js" => js(COMUN_JS),
         "reproductor.js" => js(REPRODUCTOR_JS),

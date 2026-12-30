@@ -40,8 +40,8 @@ def main() -> None:
         sys.exit(f"La copia salió dañada: {estado}")
     with nueva.open("rb") as f:
         os.fsync(f.fileno())
-    nueva.replace(copias / f"toma-{datetime.date.today()}.db")
-    for vieja in sorted(copias.glob("toma-*.db"))[:-QUEDAN]:
+    nueva.replace(copias / f"openloom-{datetime.date.today()}.db")
+    for vieja in sorted(copias.glob("openloom-*.db"))[:-QUEDAN]:
         vieja.unlink()
 
 

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=toma
+Name=OpenLoom
 Comment=Graba un pedazo de pantalla y comparte el enlace
-Exec=@CASA@/.local/bin/toma
+Exec=@CASA@/.local/bin/openloom
 Icon=camera-video
 Categories=AudioVideo;Recorder;
 Keywords=grabar;pantalla;video;loom;

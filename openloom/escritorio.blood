@@ -1,5 +1,5 @@
 /// Los programas del escritorio: avisos, portapapeles y no molestar. Todos se buscan en el PATH.
-namespace toma
+namespace openloom
 
 /// Lo que escribió el programa si salió con 0.
 priv fn correr(args: Vec<str>, limite_s: u64) -> Option<str> needs { std.sys.Process } {
@@ -27,26 +27,26 @@ priv fn copiar(texto: str) -> bool needs { std.sys.Process } { lanzar(["wl-copy"
 priv fn abrir(enlace: str) -> bool needs { std.sys.Process } { lanzar(["xdg-open", enlace.clone()]) }
 
 priv fn avisar(titulo: str, texto: str) needs { std.sys.Process } {
-    let _ = lanzar(["omarchy-notification-send", "--app-name", "toma", "-g", "󰑋", titulo.clone(), texto.clone()])
+    let _ = lanzar(["omarchy-notification-send", "--app-name", "OpenLoom", "-g", "󰑋", titulo.clone(), texto.clone()])
 }
 
 /// Se va antes de que empiece la grabación, para no salir en ella.
 priv fn avisar_breve(titulo: str, texto: str) needs { std.sys.Process } {
-    let _ = lanzar(["omarchy-notification-send", "--app-name", "toma", "-g", "󰑋", "--transient", "-t", "2300", titulo.clone(), texto.clone()])
+    let _ = lanzar(["omarchy-notification-send", "--app-name", "OpenLoom", "-g", "󰑋", "--transient", "-t", "2300", titulo.clone(), texto.clone()])
 }
 
 priv fn avisar_enlace(titulo: str, texto: str, enlace: str) needs { std.sys.Process } {
     let _ = lanzar([
-        "omarchy-notification-send", "--app-name", "toma", "-g", "󰑋", titulo.clone(), texto.clone(),
+        "omarchy-notification-send", "--app-name", "OpenLoom", "-g", "󰑋", titulo.clone(), texto.clone(),
         "--action", "Abrir", "xdg-open", enlace.clone(), "--action", "Copiar", "wl-copy", enlace.clone(),
     ])
 }
 
 priv fn avisar_fallo(titulo: str, texto: str) needs { std.sys.Process } {
-    let _ = lanzar(["omarchy-notification-send", "--app-name", "toma", "-u", "critical", "-t", "8000", titulo.clone(), texto.clone()])
+    let _ = lanzar(["omarchy-notification-send", "--app-name", "OpenLoom", "-u", "critical", "-t", "8000", titulo.clone(), texto.clone()])
 }
 
-/// La marca existe mientras las notificaciones estén calladas por toma.
+/// La marca existe mientras las notificaciones estén calladas por openloom.
 priv fn marca(estado: str) -> str { std.path.join(estado, "silencio") }
 
 priv fn silenciar(estado: str) needs { std.sys.Process, std.sys.Fs } {

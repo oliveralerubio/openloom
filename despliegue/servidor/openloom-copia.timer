@@ -1,5 +1,5 @@
 [Unit]
-Description=toma: copia diaria de la base
+Description=openloom: copia diaria de la base
 
 [Timer]
 OnCalendar=*-*-* 04:40:00

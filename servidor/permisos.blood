@@ -4,11 +4,11 @@ namespace servidor
 @derive(Copy)
 pub enum Paso { Pasa, SinClave, OtroSitio }
 
-/// La clave viaja sola en `X-Toma-Clave` porque la pone Caddy: con ella un cambio solo vale si lo
+/// La clave viaja sola en `X-OpenLoom-Clave` porque la pone Caddy: con ella un cambio solo vale si lo
 /// pide la propia página.
 priv fn paso_de_duena(c: Config, req: http.Request) -> Paso {
     if req.bearer() is .Some(k) && std.crypto.ct_eq(k, c.clave) { return .Pasa }
-    let .Some(k) = req.header("x-toma-clave") else { return .SinClave }
+    let .Some(k) = req.header("x-openloom-clave") else { return .SinClave }
     if !std.crypto.ct_eq(k, c.clave) { return .SinClave }
     if solo_lee(req) || (req.header("sec-fetch-site") ?? "") == "same-origin" { .Pasa } else { .OtroSitio }
 }
@@ -36,13 +36,13 @@ priv fn pase(c: Config, id: str, guardada: str) -> str {
 }
 
 priv fn trae_pase(c: Config, req: http.Request, id: str, guardada: str) -> bool {
-    let dado = http.Cookie.get(req.header("cookie") ?? "", "toma") ?? ""
+    let dado = http.Cookie.get(req.header("cookie") ?? "", "openloom") ?? ""
     std.crypto.ct_eq(dado, pase(c, id, guardada))
 }
 
 priv fn con_pase(move r: http.Response, c: Config, id: str, guardada: str) -> http.Response {
     let opciones = http.CookieOptions { path: "/$id", max_age: .Some(nucleo.CADUCA_S.to_u64()) }
-    r.with_added_header("Set-Cookie", http.Cookie.format("toma", pase(c, id, guardada), opciones) ?? "")
+    r.with_added_header("Set-Cookie", http.Cookie.format("openloom", pase(c, id, guardada), opciones) ?? "")
 }
 
 pub const INTENTOS_HORA: u64 = 10

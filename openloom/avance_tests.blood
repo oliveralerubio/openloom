@@ -1,6 +1,6 @@
-namespace toma
+namespace openloom
 
-const CASA: Rutas = Rutas { config: "/casa/toma.toml", estado: "/casa/estado", videos: "/casa/videos", control: "/casa/toma.sock" }
+const CASA: Rutas = Rutas { config: "/casa/openloom.toml", estado: "/casa/estado", videos: "/casa/videos", control: "/casa/openloom.sock" }
 
 /// Un servidor que guarda en `/srv`. El id repite la primera letra del título, y al video cuyo
 /// título empieza por «l» no le cabe ningún tramo.
@@ -54,7 +54,7 @@ priv fn largo_real(ruta: str) -> Option<u64> needs { std.sys.Fs } fails { std.sy
 priv layer Equipo = { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, Http.Falso }
 
 priv fn preparar_equipo() needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
-    std.sys.Env.Test.set("TOMA_CLAVE", "prueba")
+    std.sys.Env.Test.set("OPENLOOM_CLAVE", "prueba")
     for d in ["/casa/videos", "/srv", "/disco"] { std.sys.Fs.make_dir_all(d)? }
 }
 

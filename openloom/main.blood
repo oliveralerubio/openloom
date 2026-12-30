@@ -1,24 +1,24 @@
-namespace toma
+namespace openloom
 
 /// Algo que Oliver puede leer tal cual.
 @derive(Show)
 pub struct Falla { causa: str }
 
 const AYUDA: str = """
-    toma                      empieza; si ya graba, para
-    toma grabar [--region|--ventana|--pantalla|--camara] [--sin-camara]
+    openloom                      empieza; si ya graba, para
+    openloom grabar [--region|--ventana|--pantalla|--camara] [--sin-camara]
                 [--audio micro|pc|ambos|nada] [--espacio E]
-    toma parar | pausa | reiniciar | descartar | dibujar
-    toma lista [--espacio E]
-    toma abrir [ID] | copiar [ID] | borrar ID     sin ID, la última
-    toma subir ARCHIVO.mp4 [--espacio E]
-    toma sincronizar          termina lo que quedó a medias
-    toma estado [--json]
+    openloom parar | pausa | reiniciar | descartar | dibujar
+    openloom lista [--espacio E]
+    openloom abrir [ID] | copiar [ID] | borrar ID     sin ID, la última
+    openloom subir ARCHIVO.mp4 [--espacio E]
+    openloom sincronizar          termina lo que quedó a medias
+    openloom estado [--json]
 
-    Se configura en ~/.config/toma/toma.toml.
+    Se configura en ~/.config/openloom/openloom.toml.
     """
 
-/// Dos `toma` a la vez: el segundo para al primero. Si no se deja oír, es que justo empieza o acaba.
+/// Dos `openloom` a la vez: el segundo para al primero. Si no se deja oír, es que justo empieza o acaba.
 priv fn alternar(r: Rutas, o: Opciones, parar: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, Http } fails { Falla, std.sys.IoError } {
     privada(r.estado)?
     for _ in 0..60 {
@@ -166,7 +166,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, Http.Curl } {
         try { ejecutar(interpretar(std.os.args())?)? } catch {
             Uso { causa } => {
-                std.sys.Stdio.eprintln("$causa. Mira toma --help.")
+                std.sys.Stdio.eprintln("$causa. Mira openloom --help.")
                 2
             }
             Falla { causa } => {

@@ -1,5 +1,5 @@
 /// De un audio y sus silencios a frases con hora. Sin red ni disco.
-namespace toma
+namespace openloom
 
 @derive(Eq, Copy, Show)
 pub struct Tramo { desde: u64, hasta: u64 }

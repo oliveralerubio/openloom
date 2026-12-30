@@ -36,13 +36,13 @@ priv layer Prueba = {
 priv layer Todo = { http.App, sql.Db, std.sys.Fs, std.sys.Clock, Taller }
 
 priv const DUENA: str = "Authorization: Bearer clave-de-prueba-de-mas-de-32-letras"
-priv const CADDY: str = "X-Toma-Clave: clave-de-prueba-de-mas-de-32-letras"
+priv const CADDY: str = "X-OpenLoom-Clave: clave-de-prueba-de-mas-de-32-letras"
 
 priv fn pc(m: http.Method, ruta: str, cuerpo: str = "") -> http.Response needs { http.App } { http.call(m, ruta, DUENA, cuerpo) }
 
 priv fn dicho(r: http.Response) -> str { std.text.from_utf8_lossy(r.body.as_bytes()) }
 
-priv fn posicion_de(r: http.Response) -> str { r.header("toma-posicion") ?? "" }
+priv fn posicion_de(r: http.Response) -> str { r.header("openloom-posicion") ?? "" }
 
 priv fn video_nuevo() -> str needs { http.App } fails { std.json.Bad } {
     let r = pc(.Post, "/api/videos", "{\"titulo\":\"Reunión <b>\",\"espacio\":\"personal\"}")
@@ -53,7 +53,7 @@ priv fn video_nuevo() -> str needs { http.App } fails { std.json.Bad } {
 }
 
 priv fn tramo(id: str, desde: u64, datos: str) -> http.Response needs { http.App } {
-    http.call(.Patch, "/api/videos/$id/crudo", "$DUENA\r\nToma-Posicion: $desde", datos)
+    http.call(.Patch, "/api/videos/$id/crudo", "$DUENA\r\nOpenLoom-Posicion: $desde", datos)
 }
 
 /// Dos vueltas: una lo empieza y otra lo recoge.
@@ -90,12 +90,12 @@ priv fn cookie_de(id: str, clave: str) -> str needs { http.App } {
     "Cookie: ${dada.split(";")[0]}"
 }
 
-priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{archivo}", "toma.css") }
+priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{archivo}", "openloom.css") }
 
 priv fn pasa(r: http.Response) -> bool { r.status != 401 && r.status != 403 }
 
 test "cada ruta de la dueña exige su clave, y los cambios del navegador, su propia página" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         for f in tabla() {
             let ruta = concreta(f.0, id)
@@ -104,7 +104,7 @@ test "cada ruta de la dueña exige su clave, y los cambios del navegador, su pro
                 assert pasa(http.call(m, ruta))
                 continue
             }
-            for malo in ["", "Authorization: Bearer $OTRA", "Authorization: Basic $CLAVE", "X-Toma-Clave: $OTRA", "X-Toma-Clave: ", "$CADDY-y-mas", "Cookie: toma=$CLAVE"] {
+            for malo in ["", "Authorization: Bearer $OTRA", "Authorization: Basic $CLAVE", "X-OpenLoom-Clave: $OTRA", "X-OpenLoom-Clave: ", "$CADDY-y-mas", "Cookie: openloom=$CLAVE"] {
                 assert http.call(m, ruta, malo).status == 401
             }
             let lee = m is .Get
@@ -117,7 +117,7 @@ test "cada ruta de la dueña exige su clave, y los cambios del navegador, su pro
 }
 
 test "la dueña pasa a todas las suyas con Bearer y desde su página" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         for cabecera in [DUENA, "$CADDY\r\nSec-Fetch-Site: same-origin"] {
             let id = video_listo()?
             for f in tabla() {
@@ -129,7 +129,7 @@ test "la dueña pasa a todas las suyas con Bearer y desde su página" {
 }
 
 test "un video con clave no enseña nada sin la cookie de ese video y de esa clave" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         let otro = video_listo()?
         let clave = poner_una_clave(id)?
@@ -138,7 +138,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
         for f in tabla() {
             if es_de_duena(f.1.ruta) || !f.0.contains("{id}") || f.1.ruta is .DarClave { continue }
             let ruta = concreta(f.0, id)
-            for mala in ["", ajena.clone(), "Cookie: toma=", DUENA, CADDY] {
+            for mala in ["", ajena.clone(), "Cookie: openloom=", DUENA, CADDY] {
                 let r = http.call(f.1.metodo, ruta, mala)
                 if f.1.ruta is .Pagina | .Insertar {
                     assert dicho(r).contains("Este video tiene clave") && !dicho(r).contains("Reunión")
@@ -161,7 +161,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
 }
 
 test "la biblioteca da el pase de los videos con clave" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         assert pc(.Get, "/biblioteca").header("set-cookie").is_none()
         let _ = poner_una_clave(id)?
@@ -173,7 +173,7 @@ test "la biblioteca da el pase de los videos con clave" {
 }
 
 test "diez claves malas por hora y ni la buena entra hasta que pase" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         let clave = poner_una_clave(id)?
         for _ in 0..INTENTOS_HORA { assert http.call(.Post, "/$id/clave", "", "{\"clave\":\"no\"}").status == 403 }
@@ -184,7 +184,7 @@ test "diez claves malas por hora y ni la buena entra hasta que pase" {
 }
 
 test "lo inexistente, lo caducado y lo borrado responden lo mismo" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let caduco = video_listo()?
         let conservado = video_listo()?
         let borrado = video_listo()?
@@ -211,7 +211,7 @@ test "lo inexistente, lo caducado y lo borrado responden lo mismo" {
 }
 
 test "un tramo solo entra donde termina lo recibido" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         std.sys.Fs.make_dir_all("/datos/videos")?
         let id = video_nuevo()?
         assert posicion_de(pc(.Get, "/api/videos/$id/crudo")) == "0"
@@ -221,7 +221,7 @@ test "un tramo solo entra donde termina lo recibido" {
             assert r.status == 409 && posicion_de(r) == "3"
         }
         for mala in ["", "-1", "99999999999999999999999", "3x"] {
-            assert http.call(.Patch, "/api/videos/$id/crudo", "$DUENA\r\nToma-Posicion: $mala", "x").status == 400
+            assert http.call(.Patch, "/api/videos/$id/crudo", "$DUENA\r\nOpenLoom-Posicion: $mala", "x").status == 400
         }
         assert posicion_de(tramo(id, 3, "def")) == "6"
         assert std.sys.Fs.read_text("/datos/videos/$id.subida")? == "abcdef"
@@ -240,10 +240,10 @@ test "un tramo solo entra donde termina lo recibido" {
 }
 
 test "si no cabe se rechaza al empezar" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, base.AlDia, Disco.Lleno, Intentos.Memoria, App.Toma(config()) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, base.AlDia, Disco.Lleno, Intentos.Memoria, App.OpenLoom(config()) } {
         assert pc(.Post, "/api/videos", "{\"titulo\":\"\",\"espacio\":\"personal\"}").status == 507
     }
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_nuevo()?
         base.recibir(id, nucleo.TOTAL_MAX)?
         assert pc(.Post, "/api/videos", "{\"titulo\":\"\",\"espacio\":\"personal\"}").status == 507
@@ -252,7 +252,7 @@ test "si no cabe se rechaza al empezar" {
 }
 
 test "lo que ffmpeg no entiende queda Fallido y conserva lo subido" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         std.sys.Fs.make_dir_all("/datos/videos")?
         let id = video_nuevo()?
         assert tramo(id, 0, "malo").status == 204
@@ -266,7 +266,7 @@ test "lo que ffmpeg no entiende queda Fallido y conserva lo subido" {
 }
 
 test "recortar mueve lo que va por tiempo y no deja lo quitado" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         assert pc(.Put, "/api/videos/$id/texto", "{\"frases\":[{\"desde_ms\":1000,\"hasta_ms\":2000,\"texto\":\"secreto\"},{\"desde_ms\":6000,\"hasta_ms\":7000,\"texto\":\"queda\"}],\"capitulos\":[],\"resumen\":\"\",\"titulo_sugerido\":\"\"}").status == 204
         for malo in ["{\"desde\":5,\"hasta\":5}", "{\"desde\":0,\"hasta\":62}", "{\"desde\":60,\"hasta\":61}", "{\"desde\":0,\"hasta\":18446744073709551615}"] {
@@ -289,7 +289,7 @@ priv fn recortar_ya(id: str, desde: u64, hasta: u64) needs { Todo } fails { sql.
 }
 
 test "el texto que llega tarde no devuelve lo recortado" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         let igual = video_listo()?
         assert pc(.Put, "/api/videos/$igual/texto", TEXTO).status == 204
@@ -309,7 +309,7 @@ test "el texto que llega tarde no devuelve lo recortado" {
 }
 
 test "un recorte que falla se le dice a la dueña hasta que uno salga bien" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         let aviso = "No se pudo recortar"
         assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
@@ -337,7 +337,7 @@ priv fn cortar_en(id: str, e: nucleo.Estado, archivos: Vec<(str, str)>) needs { 
 }
 
 test "tras un corte se retoma donde iba" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let pide = ("recorte", "{\"desde\":5,\"hasta\":12}")
         let casos: Vec<(nucleo.Estado, Vec<(str, str)>, str)> = [
             (.Procesando, [("subida", "abc")], "video hecho de abc")
@@ -363,7 +363,7 @@ test "tras un corte se retoma donde iba" {
 }
 
 test "lo que quedó a medias espera a su PC hasta que caduca, y se recoge lo que no es de nadie" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         std.sys.Fs.make_dir_all("/datos/videos")?
         let con_algo = video_nuevo()?
         let vacio = video_nuevo()?
@@ -385,7 +385,7 @@ test "lo que quedó a medias espera a su PC hasta que caduca, y se recoge lo que
 }
 
 test "borrar mientras se prepara no deja nada" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         std.sys.Fs.make_dir_all("/datos/videos")?
         let id = video_nuevo()?
         assert tramo(id, 0, "abc").status == 204
@@ -398,7 +398,7 @@ test "borrar mientras se prepara no deja nada" {
 }
 
 test "los comentarios tienen límites y se pueden cerrar" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         let largo = std.text.join(["ñ" for _ in 0..2000], "")
         assert http.call(.Post, "/$id/comentarios", "", "{\"autor\":\"\",\"texto\":\"$largo\",\"segundo\":1}").status == 204
@@ -421,7 +421,7 @@ test "los comentarios tienen límites y se pueden cerrar" {
 }
 
 test "los cambios se validan" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         for malo in ["{\"titulo\":\" \"}", "{\"espacio\":\"\"}", "{\"boton_enlace\":\"javascript:alert(1)\"}", "{\"boton_enlace\":\"//otro.example\"}"] {
             assert pc(.Patch, "/api/videos/$id", malo).status == 422
@@ -440,7 +440,7 @@ test "los cambios se validan" {
 }
 
 test "los rangos se respetan y el archivo entero dice cuánto mide" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         std.sys.Fs.write("/datos/videos/$id.mp4", Vec.filled(5_000_000, 7))?
         for caso in [("0-", 206u16, "bytes 0-1048575/5000000"), ("10-19", 206, "bytes 10-19/5000000"), ("-5", 206, "bytes 4999995-4999999/5000000"), ("4999999-18446744073709551615", 206, "bytes 4999999-4999999/5000000"), ("5000000-", 416, "bytes */5000000")] {
@@ -458,23 +458,23 @@ test "los rangos se respetan y el archivo entero dice cuánto mide" {
 }
 
 test "toda respuesta lleva sus cabeceras y solo insertar se deja meter en otra web" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
-        for ruta in ["/", "/salud", "/$id", "/$id/insertar", "/$id/video", "/estatico/toma.css", "/estatico/nada", "/api/videos", "/no/hay/nada"] {
+        for ruta in ["/", "/salud", "/$id", "/$id/insertar", "/$id/video", "/estatico/openloom.css", "/estatico/nada", "/api/videos", "/no/hay/nada"] {
             let r = http.call(.Get, ruta)
             let csp = r.header("content-security-policy") ?? ""
             assert csp.contains("default-src 'none'") && csp.ends_with("frame-ancestors 'none'") == !ruta.ends_with("/insertar")
             assert (r.header("x-content-type-options") ?? "") == "nosniff" && (r.header("x-robots-tag") ?? "") == "noindex"
-            assert (r.header("cache-control") ?? "") == (if ruta == "/estatico/toma.css" { "no-cache" } else { "private, no-store" })
+            assert (r.header("cache-control") ?? "") == (if ruta == "/estatico/openloom.css" { "no-cache" } else { "private, no-store" })
         }
-        let etag = http.call(.Get, "/estatico/toma.css").header("etag") ?? ""
-        assert http.call(.Get, "/estatico/toma.css", "If-None-Match: $etag").status == 304
+        let etag = http.call(.Get, "/estatico/openloom.css").header("etag") ?? ""
+        assert http.call(.Get, "/estatico/openloom.css", "If-None-Match: $etag").status == 304
         assert http.call(.Delete, "/$id").status == 405
     }
 }
 
 test "un extraño no llena la base con visitas ni reacciones" {
-    provide { Prueba, App.Toma(config()) } {
+    provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         for i in 0..2010 {
             assert http.call(.Post, "/$id/visita", "", "{\"sesion\":\"s$i\",\"segundo\":1}").status == 204

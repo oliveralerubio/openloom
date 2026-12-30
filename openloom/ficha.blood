@@ -1,4 +1,4 @@
-namespace toma
+namespace openloom
 
 /// Qué hay que hacer con una grabación. `Apartada` quita el video del servidor y conserva el
 /// archivo; `Descartada` quita los dos.

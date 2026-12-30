@@ -1,5 +1,5 @@
-/// Cómo le habla un `toma` a otro que está grabando: una palabra por un socket de este usuario.
-namespace toma
+/// Cómo le habla un `openloom` a otro que está grabando: una palabra por un socket de este usuario.
+namespace openloom
 
 @derive(Eq, Copy, Show)
 pub enum Pedido {
@@ -58,7 +58,7 @@ priv fn atender_control(oyente: std.os.Fd, s: Situacion) -> Option<Pedido> needs
     } catch { std.sys.IoError { .. } => .None }
 }
 
-/// La respuesta del `toma` que está grabando, o nada si no hay ninguno.
+/// La respuesta del `openloom` que está grabando, o nada si no hay ninguno.
 priv fn mandar(ruta: str, p: Pedido) -> Option<str> needs { std.sys.Unix, std.sys.Net } {
     let .Ok(fd) = try std.sys.Unix.connect(ruta) else { return .None }
     defer std.sys.Net.close_quiet(move fd)

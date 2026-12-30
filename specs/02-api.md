@@ -26,8 +26,8 @@
 | `GET /biblioteca` | `?espacio=`, `?buscar=` |
 | `GET /biblioteca/{id}` | Ajustes, visitas, comentarios y recorte. Avisa si el último recorte falló |
 | `POST /api/videos` | `{titulo, espacio}` → `{id, enlace}`. 507 si no cabe |
-| `PATCH /api/videos/{id}/crudo` | Tramo binario con `Toma-Posicion: N`. 204 con la nueva posición, o 409 con la que vale, ambas en `Toma-Posicion` |
-| `GET /api/videos/{id}/crudo` | `Toma-Posicion` actual, sin cuerpo |
+| `PATCH /api/videos/{id}/crudo` | Tramo binario con `OpenLoom-Posicion: N`. 204 con la nueva posición, o 409 con la que vale, ambas en `OpenLoom-Posicion` |
+| `GET /api/videos/{id}/crudo` | `OpenLoom-Posicion` actual, sin cuerpo |
 | `POST /api/videos/{id}/cerrar` | `{bytes}`. 202 si coincide, 409 si falta algo. Repetirla no hace nada |
 | `GET /api/videos` | Lista, con los mismos filtros |
 | `PATCH /api/videos/{id}` | Cualquier campo de `Cambios` |

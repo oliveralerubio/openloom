@@ -1,6 +1,6 @@
 namespace paginas
 
-priv const TOMA_CSS: str = r##"
+priv const OPENLOOM_CSS: str = r##"
 :root {
   color-scheme: light dark;
   --fondo: #f1f4f4;
@@ -120,8 +120,8 @@ textarea { resize: vertical; }
 }
 .aviso:empty { padding: 0; }
 
-.marca-toma { display: inline-flex; align-items: center; gap: .375rem; font-size: 1.25rem; font-weight: 600; }
-.marca-toma .icono { color: var(--frambuesa); stroke-width: 2.5; }
+.marca-openloom { display: inline-flex; align-items: center; gap: .375rem; font-size: 1.25rem; font-weight: 600; }
+.marca-openloom .icono { color: var(--frambuesa); stroke-width: 2.5; }
 
 /* Reproductor */
 
@@ -315,7 +315,7 @@ textarea { resize: vertical; }
 .comentario .cuando { min-width: 2.75rem; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--frambuesa); text-align: left; text-decoration: underline; text-underline-offset: .2em; }
 .comentario .enlace { margin-left: auto; }
 .pie { padding: 1rem; color: var(--apagado); }
-.pie .marca-toma { font-size: 1rem; }
+.pie .marca-openloom { font-size: 1rem; }
 
 @media (max-width: 30rem) {
   .capitulo-actual { visibility: hidden; }

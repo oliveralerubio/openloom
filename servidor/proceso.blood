@@ -43,7 +43,7 @@ pub layer Taller.Ffmpeg: Taller needs { std.sys.Process } {
 
     fn empezar(move e: Encargo) fails { std.sys.IoError } {
         let orden = std.sys.command("sh")
-        for a in ["-c", GUION, "toma", e.crudo.clone(), e.video.clone(), e.mini.clone()] { std.sys.arg(mut orden, a) }
+        for a in ["-c", GUION, "openloom", e.crudo.clone(), e.video.clone(), e.mini.clone()] { std.sys.arg(mut orden, a) }
         if e.corte is .Some(r) {
             for a in ["-ss", "${r.desde}", "-to", "${r.hasta}"] { std.sys.arg(mut orden, a) }
         }

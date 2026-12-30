@@ -1,5 +1,5 @@
 /// HTTP con `curl` como proceso. La petición entera, con la clave, va por su entrada estándar.
-namespace toma
+namespace openloom
 
 pub enum Cuerpo { Nada, Json { texto: str }, Archivo { ruta: str } }
 
@@ -43,7 +43,7 @@ priv fn configuracion(p: Peticion) -> str {
     c.push("url = ${citar(p.url)}\nrequest = ${citar(p.metodo)}\n")
     c.push(if es_local(p.url) { "proto = \"=http\"\nnoproxy = \"*\"\n" } else { "proto = \"=https\"\n" })
     c.push("max-time = ${p.limite_s}\nmax-filesize = $RESPUESTA_MAX\n")
-    c.push("write-out = \"\\n%{http_code} %header{toma-posicion}\"\nheader = \"Expect:\"\n")
+    c.push("write-out = \"\\n%{http_code} %header{openloom-posicion}\"\nheader = \"Expect:\"\n")
     if !p.clave.is_empty() { c.push("header = ${citar("Authorization: Bearer ${p.clave}")}\n") }
     for h in p.cabeceras { c.push("header = ${citar(h)}\n") }
     match p.cuerpo {

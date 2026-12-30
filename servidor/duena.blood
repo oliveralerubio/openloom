@@ -101,11 +101,11 @@ priv fn posicion(c: Config, v: nucleo.Video) -> u64 needs { std.sys.Fs } fails {
     if esta(v, .Grabando) { largo(ruta(c, v.id, "subida"))? } else { v.bytes }
 }
 
-priv fn con_posicion(move r: http.Response, n: u64) -> http.Response { r.with_added_header("Toma-Posicion", "$n") }
+priv fn con_posicion(move r: http.Response, n: u64) -> http.Response { r.with_added_header("OpenLoom-Posicion", "$n") }
 
 /// Un tramo vale si empieza donde acaba el archivo. El disco también reserva la copia que hará `ffmpeg`.
 priv fn recibir(c: Config, v: nucleo.Video, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, Disco } fails { Negado, sql.Error, std.sys.IoError } {
-    let desde = std.num.parse_u64(req.header("toma-posicion") ?? "") catch { _ => fail Negado { estado: 400, texto: "Falta la posición del tramo." } }
+    let desde = std.num.parse_u64(req.header("openloom-posicion") ?? "") catch { _ => fail Negado { estado: 400, texto: "Falta la posición del tramo." } }
     let tengo = posicion(c, v)?
     if !esta(v, .Grabando) || desde != tengo {
         return con_posicion(fallo(409, "El tramo no empieza donde termina lo recibido."), tengo)

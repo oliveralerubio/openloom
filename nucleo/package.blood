@@ -1,2 +1,2 @@
-/// Tipos y reglas puras de toma. Sin red, disco ni reloj.
+/// Tipos y reglas puras de openloom. Sin red, disco ni reloj.
 Package { name: "nucleo", caps: [] }

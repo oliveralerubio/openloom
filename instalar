@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ./instalar servidor HOST   instala o actualiza el servicio en HOST por SSH, como root
-# ./instalar pc [https://…]  instala o actualiza toma, burbuja, el timer, el lanzador y los atajos
+# ./instalar pc [https://…]  instala o actualiza openloom, burbuja, el timer, el lanzador y los atajos
 # ./instalar quitar-pc       quita lo anterior; conserva grabaciones, configuración y lo que falte por subir
 # Repetirlo da lo mismo. Antes hay que correr ./construir servidor o ./construir pc.
 set -euo pipefail
@@ -12,21 +12,21 @@ falta() { echo "Falta destino/$1: corre ./construir $2" >&2; exit 1; }
 servidor() {
   local host="$1" llega
   [[ "$host" =~ ^[A-Za-z0-9_][A-Za-z0-9._@:-]*$ ]] || { echo "«$host» no es un nombre de equipo" >&2; exit 2; }
-  [ -x destino/toma-servidor ] || falta toma-servidor servidor
+  [ -x destino/openloom-servidor ] || falta openloom-servidor servidor
   # shellcheck disable=SC2016  # Las variables son de allí.
-  llega='set -e; d=/usr/local/lib/toma/.llega; rm -rf "$d"; mkdir -p "$d"; tar -x --no-same-owner -C "$d"; exec bash "$d/instalar.sh"'
+  llega='set -e; d=/usr/local/lib/openloom/.llega; rm -rf "$d"; mkdir -p "$d"; tar -x --no-same-owner -C "$d"; exec bash "$d/instalar.sh"'
   # shellcheck disable=SC2029
-  tar -c -C destino toma-servidor -C ../despliegue/servidor . |
-    ssh "$host" "flock -w 60 /run/toma-instalar.lock bash -c '$llega'"
+  tar -c -C destino openloom-servidor -C ../despliegue/servidor . |
+    ssh "$host" "flock -w 60 /run/openloom-instalar.lock bash -c '$llega'"
 }
 
 bin="$HOME/.local/bin"
 conf="${XDG_CONFIG_HOME:-$HOME/.config}"
 unidades="$conf/systemd/user"
-lanzador="${XDG_DATA_HOME:-$HOME/.local/share}/applications/toma.desktop"
+lanzador="${XDG_DATA_HOME:-$HOME/.local/share}/applications/openloom.desktop"
 atajos="$conf/hypr/bindings.lua"
-abre='-- >>> toma (lo escribe ./instalar pc)'
-cierra='-- <<< toma'
+abre='-- >>> openloom (lo escribe ./instalar pc)'
+cierra='-- <<< openloom'
 
 # poner ORIGEN DESTINO MODO: de un golpe, también si el programa está en uso.
 poner() { install -D -m "$3" "$1" "$2.nuevo" && mv -f "$2.nuevo" "$2"; }
@@ -37,7 +37,7 @@ cambiar_atajos() {
   [ -f "$atajos" ] || { echo "No existe $atajos: se quedan sin poner los atajos" >&2; return; }
   real=$(realpath "$atajos")
   if ! awk -v a="$abre" -v c="$cierra" '$0==a{if(d)exit 1;d=1} $0==c{if(!d)exit 1;d=0} END{if(d)exit 1}' "$real"; then
-    echo "Las marcas de toma en $atajos están incompletas: arréglalas y repite" >&2; exit 1
+    echo "Las marcas de openloom en $atajos están incompletas: arréglalas y repite" >&2; exit 1
   fi
   nuevo=$(mktemp "$real.XXXXXX")
   awk -v a="$abre" -v c="$cierra" '$0==a{d=1} !d{print} $0==c{d=0}' "$real" > "$nuevo"
@@ -45,39 +45,39 @@ cambiar_atajos() {
   if cmp -s "$real" "$nuevo"; then rm -f "$nuevo"; return; fi
   chmod --reference="$real" "$nuevo"
   antes=$(hyprctl configerrors 2>/dev/null || true)
-  cp -p "$real" "$real.antes-de-toma"
+  cp -p "$real" "$real.antes-de-openloom"
   mv -f "$nuevo" "$real"
   hyprctl reload >/dev/null 2>&1 || true
   if [ "$(hyprctl configerrors 2>/dev/null || true)" != "$antes" ]; then
-    mv -f "$real.antes-de-toma" "$real"
+    mv -f "$real.antes-de-openloom" "$real"
     hyprctl reload >/dev/null 2>&1 || true
     echo "Hyprland no aceptó los atajos: $atajos quedó como estaba" >&2; exit 1
   fi
-  rm -f "$real.antes-de-toma"
+  rm -f "$real.antes-de-openloom"
 }
 
-# Super+Alt es 72 y con Shift 73. Los nuestros llevan «(toma)» en la descripción.
+# Super+Alt es 72 y con Shift 73. Los nuestros llevan «(openloom)» en la descripción.
 atajos_libres() {
   local ajenos
-  ajenos=$(hyprctl binds -j 2>/dev/null | jq -r '.[] | select((.modmask==72 and (.key|ascii_upcase|IN("R","D"))) or (.modmask==73 and (.key|ascii_upcase)=="R")) | select(.description|endswith("(toma)")|not) | "\(.key): \(.description)"' 2>/dev/null || true)
+  ajenos=$(hyprctl binds -j 2>/dev/null | jq -r '.[] | select((.modmask==72 and (.key|ascii_upcase|IN("R","D"))) or (.modmask==73 and (.key|ascii_upcase)=="R")) | select(.description|endswith("(openloom)")|not) | "\(.key): \(.description)"' 2>/dev/null || true)
   [ -z "$ajenos" ] || { echo "Estos atajos ya tienen dueño: $ajenos" >&2; exit 1; }
 }
 
 pc() {
-  local p u url="${1:-}" toml="$conf/toma/toma.toml"
+  local p u url="${1:-}" toml="$conf/openloom/openloom.toml"
   [ -n "$url" ] || url=$(sed -n 's/^servidor *= *"\(.*\)".*/\1/p' "$toml" 2>/dev/null || true)
   [[ "$url" =~ ^https?://[A-Za-z0-9.:-]+$ ]] || { echo "Di dónde está tu servidor: ./instalar pc https://videos.example.com" >&2; exit 2; }
-  for p in toma burbuja; do [ -x "destino/$p" ] || falta "$p" pc; done
-  destino/toma --help >/dev/null
+  for p in openloom burbuja; do [ -x "destino/$p" ] || falta "$p" pc; done
+  destino/openloom --help >/dev/null
   atajos_libres
-  for p in toma burbuja; do poner "destino/$p" "$bin/$p" 755; done
-  [ -e "$toml" ] || { poner toma/escritorio/toma.toml "$toml" 600; sed -i "s|@SERVIDOR@|$url|" "$toml"; }
-  for u in service timer; do poner "toma/escritorio/toma-sincronizar.$u" "$unidades/toma-sincronizar.$u" 644; done
-  poner toma/escritorio/toma.desktop "$lanzador" 644
+  for p in openloom burbuja; do poner "destino/$p" "$bin/$p" 755; done
+  [ -e "$toml" ] || { poner openloom/escritorio/openloom.toml "$toml" 600; sed -i "s|@SERVIDOR@|$url|" "$toml"; }
+  for u in service timer; do poner "openloom/escritorio/openloom-sincronizar.$u" "$unidades/openloom-sincronizar.$u" 644; done
+  poner openloom/escritorio/openloom.desktop "$lanzador" 644
   sed -i -e "s|@CASA@|$HOME|" -e "s|@SERVIDOR@|$url|" "$lanzador"
-  cambiar_atajos toma/escritorio/bindings.lua
+  cambiar_atajos openloom/escritorio/bindings.lua
   systemctl --user daemon-reload
-  systemctl --user enable -q --now toma-sincronizar.timer
+  systemctl --user enable -q --now openloom-sincronizar.timer
   for p in gpu-screen-recorder omarchy-capture-region wl-copy curl; do
     command -v "$p" >/dev/null || echo "Aviso: falta $p" >&2
   done
@@ -86,10 +86,10 @@ pc() {
 
 quitar_pc() {
   cambiar_atajos
-  systemctl --user disable -q --now toma-sincronizar.timer 2>/dev/null || true
-  rm -f "$bin/toma" "$bin/burbuja" "$unidades/toma-sincronizar.service" "$unidades/toma-sincronizar.timer" "$lanzador"
+  systemctl --user disable -q --now openloom-sincronizar.timer 2>/dev/null || true
+  rm -f "$bin/openloom" "$bin/burbuja" "$unidades/openloom-sincronizar.service" "$unidades/openloom-sincronizar.timer" "$lanzador"
   systemctl --user daemon-reload
-  echo "Quitado. Siguen ~/Videos/toma, $conf/toma y ~/.local/state/toma."
+  echo "Quitado. Siguen ~/Videos/openloom, $conf/openloom y ~/.local/state/openloom."
 }
 
 case "${1:-} $#" in

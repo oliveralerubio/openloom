@@ -1,4 +1,4 @@
-namespace toma
+namespace openloom
 
 const SALIDA: str = "[x] silence_start: 0\n[x] silence_end: 0.4331 | silence_duration: 0.4331\nruido\n[x] silence_start: 7.1435\n[x] silence_end: 7.4978 | silence_duration: 0.35\n[x] silence_start: 15\n"
 

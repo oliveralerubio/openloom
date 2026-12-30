@@ -1,4 +1,4 @@
-# toma
+# openloom
 
 - Lee `specs/` antes de escribir código. Si el código se aparta de un spec, cambia el spec en el mismo commit.
 - Blood 0.0.28 fijado (`~/.blood/toolchains/v0.0.28/blood`; su skill está en `share/skill/SKILL.md` de esa carpeta). Rust solo en `burbuja/`.

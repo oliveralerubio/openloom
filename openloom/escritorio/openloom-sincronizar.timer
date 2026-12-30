@@ -1,5 +1,5 @@
 [Unit]
-Description=Cada 5 minutos, toma sincronizar
+Description=Cada 5 minutos, openloom sincronizar
 
 [Timer]
 OnStartupSec=1min

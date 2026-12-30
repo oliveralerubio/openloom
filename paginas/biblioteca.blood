@@ -13,7 +13,7 @@ pub struct Estante {
 pub fn pagina_biblioteca(e: Estante, base: str, ahora: i64) -> str {
     let cuerpo = html"""
         <header class="cabecera">
-        <a class="inicio" href="/biblioteca" aria-label="toma, tu biblioteca">${marca()}</a>
+        <a class="inicio" href="/biblioteca" aria-label="OpenLoom, tu biblioteca">${marca()}</a>
         <form class="buscar" role="search" action="/biblioteca">
         ${espacio_elegido(e.espacio)}
         <label class="oculto" for="buscar">Buscar por título o por lo que se dijo</label>

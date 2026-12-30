@@ -252,9 +252,9 @@ test "cambiar algo de un video que no existe falla sin dejar nada" {
 
 test "lo guardado en un archivo sigue ahí al volver a abrirlo" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("toma-base")?
+        let dir = std.r#test.TempDir.with_prefix("openloom-base")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let ruta = std.path.join(std.r#test.TempDir.path(dir), "toma.db")
+        let ruta = std.path.join(std.r#test.TempDir.path(dir), "openloom.db")
         let antes = provide { sql.sqlite.Open(ruta, .{}), AlDia } {
             nuevo(A, "Diseño", "personal", HOY)?
             poner_texto(A, texto([frase(0, 1000, "año")], ""))?

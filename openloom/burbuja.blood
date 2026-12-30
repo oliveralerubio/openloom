@@ -1,5 +1,5 @@
 /// La cámara en círculo, la cuenta atrás y los controles: otro programa, con una línea JSON por mensaje.
-namespace toma
+namespace openloom
 
 pub struct Burbuja {
     hijo: std.sys.IoChild,

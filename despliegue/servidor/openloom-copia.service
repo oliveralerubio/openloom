@@ -1,12 +1,12 @@
 [Unit]
-Description=toma: copia diaria de la base, sin los videos
+Description=openloom: copia diaria de la base, sin los videos
 
 [Service]
 Type=oneshot
-User=toma
-Group=toma
-ExecStart=/usr/bin/python3 -I /usr/local/lib/toma/actual/copia.py /var/lib/toma /var/lib/toma-copias
-StateDirectory=toma toma-copias
+User=openloom
+Group=openloom
+ExecStart=/usr/bin/python3 -I /usr/local/lib/openloom/actual/copia.py /var/lib/openloom /var/lib/openloom-copias
+StateDirectory=openloom openloom-copias
 StateDirectoryMode=0700
 UMask=0077
 TimeoutStartSec=10min

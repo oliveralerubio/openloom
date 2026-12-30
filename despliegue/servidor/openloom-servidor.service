@@ -1,20 +1,20 @@
 [Unit]
-Description=toma: los videos y su biblioteca
+Description=openloom: los videos y su biblioteca
 Wants=network-online.target
 After=network-online.target
 # Nunca se rinde: si algo externo falla, vuelve solo cuando se arregle.
 StartLimitIntervalSec=0
 
 [Service]
-User=toma
-Group=toma
-Environment=TOMA_PUERTO=18120
-Environment=TOMA_DATOS=/var/lib/toma
-# TOMA_CLAVE y TOMA_ORIGEN. Lo escribe una persona una vez; instalar nunca la toca.
-EnvironmentFile=/etc/toma/servidor.env
-ExecStart=/usr/local/lib/toma/actual/toma-servidor
-WorkingDirectory=/var/lib/toma
-StateDirectory=toma
+User=openloom
+Group=openloom
+Environment=OPENLOOM_PUERTO=18120
+Environment=OPENLOOM_DATOS=/var/lib/openloom
+# OPENLOOM_CLAVE y OPENLOOM_ORIGEN. Lo escribe una persona una vez; instalar nunca la toca.
+EnvironmentFile=/etc/openloom/servidor.env
+ExecStart=/usr/local/lib/openloom/actual/openloom-servidor
+WorkingDirectory=/var/lib/openloom
+StateDirectory=openloom
 StateDirectoryMode=0700
 UMask=0077
 Restart=always

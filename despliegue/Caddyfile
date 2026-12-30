@@ -1,7 +1,7 @@
-# toma. Con tu dominio, va al final del Caddyfile del servidor (Caddy 2.10, red del equipo), y Caddyfile.global dentro de su
+# openloom. Con tu dominio, va al final del Caddyfile del servidor (Caddy 2.10, red del equipo), y Caddyfile.global dentro de su
 # bloque global. Se activa con «caddy reload», sin reiniciar el proxy ni tocar su entorno. Antes:
 #   CONTRASENA_HASH    se cambia al pegarlo por el bcrypt de la contraseña del navegador (caddy hash-password)
-#   /data/toma/clave   en el volumen de Caddy, 0600: la TOMA_CLAVE de /etc/toma/servidor.env
+#   /data/openloom/clave   en el volumen de Caddy, 0600: la OPENLOOM_CLAVE de /etc/openloom/servidor.env
 videos.example.com {
 	# Un tramo son 8 MiB; lo que manda quien mira, poca cosa.
 	@grande path /api/*
@@ -14,7 +14,7 @@ videos.example.com {
 	}
 
 	route {
-		request_header -X-Toma-Clave
+		request_header -X-OpenLoom-Clave
 
 		# Caddy compara la ruta decodificada, sin mayúsculas y con las barras dobles juntas; el servidor, tal cual.
 		# Así, lo raro pide contraseña de más y nunca de menos.
@@ -27,7 +27,7 @@ videos.example.com {
 				duena CONTRASENA_HASH
 			}
 			request_header -Authorization
-			request_header X-Toma-Clave {file./data/toma/clave}
+			request_header X-OpenLoom-Clave {file./data/openloom/clave}
 			reverse_proxy 127.0.0.1:18120
 		}
 		handle {

@@ -118,7 +118,7 @@ impl Interfaz {
         capas.add_overlay(&capa_trazos);
         capas.add_overlay(&cuenta);
 
-        let ventana = ventana_en(&monitor, "toma-burbuja");
+        let ventana = ventana_en(&monitor, "openloom-burbuja");
         situar(&ventana, area, zona.x, zona.y);
         ventana.set_default_size(zona.ancho, zona.alto);
         ventana.set_child(Some(&capas));
@@ -653,7 +653,7 @@ impl Barra {
         for boton in [&pausa, &reiniciar, &dibujar, &descartar] {
             caja.append(boton);
         }
-        let ventana = ventana_en(monitor, "toma-controles");
+        let ventana = ventana_en(monitor, "openloom-controles");
         ventana.set_child(Some(&caja));
 
         descartar.add_css_class("confirmar");

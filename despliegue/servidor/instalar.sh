@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Lo corre ./instalar en el servidor, como root, desde /usr/local/lib/toma/.llega. Repetirlo da lo mismo.
+# Lo corre ./instalar en el servidor, como root, desde /usr/local/lib/openloom/.llega. Repetirlo da lo mismo.
 set -euo pipefail
-raiz=/usr/local/lib/toma
+raiz=/usr/local/lib/openloom
 unidades=/etc/systemd/system
-propias=(toma-servidor.service toma-copia.service toma-copia.timer)
+propias=(openloom-servidor.service openloom-copia.service openloom-copia.timer)
 puerto=18120
 puerto_ensayo=18121
 [ "$(id -u)" = 0 ] || { echo "Hay que entrar como root" >&2; exit 1; }
@@ -13,19 +13,19 @@ chmod -R a+rX,go-w .
 for p in python3 ffmpeg ffprobe curl ss; do
   command -v "$p" >/dev/null || { echo "Falta $p en el servidor" >&2; exit 1; }
 done
-conf=/etc/toma/servidor.env
-[ -f "$conf" ] || { echo "Falta $conf con TOMA_CLAVE=… y TOMA_ORIGEN=https://… (dueño root, permisos 600). No se cambió nada" >&2; exit 1; }
+conf=/etc/openloom/servidor.env
+[ -f "$conf" ] || { echo "Falta $conf con OPENLOOM_CLAVE=… y OPENLOOM_ORIGEN=https://… (dueño root, permisos 600). No se cambió nada" >&2; exit 1; }
 [ "$(stat -c '%U %a' "$conf")" = "root 600" ] || { echo "$conf debe ser de root con permisos 600. No se cambió nada" >&2; exit 1; }
-grep -qE '^TOMA_CLAVE=.{32,}$' "$conf" || { echo "$conf no tiene una TOMA_CLAVE de 32 caracteres o más. No se cambió nada" >&2; exit 1; }
-grep -qE '^TOMA_ORIGEN=https://[^/ ]+$' "$conf" || { echo "$conf no tiene TOMA_ORIGEN=https://tu-dominio, sin barra final. No se cambió nada" >&2; exit 1; }
+grep -qE '^OPENLOOM_CLAVE=.{32,}$' "$conf" || { echo "$conf no tiene una OPENLOOM_CLAVE de 32 caracteres o más. No se cambió nada" >&2; exit 1; }
+grep -qE '^OPENLOOM_ORIGEN=https://[^/ ]+$' "$conf" || { echo "$conf no tiene OPENLOOM_ORIGEN=https://tu-dominio, sin barra final. No se cambió nada" >&2; exit 1; }
 
-ensayo=/run/systemd/system/toma-ensayo.service
-quitar_ensayo() { systemctl stop toma-ensayo 2>/dev/null || true; rm -f "$ensayo"; systemctl daemon-reload; systemctl reset-failed toma-ensayo 2>/dev/null || true; }
+ensayo=/run/systemd/system/openloom-ensayo.service
+quitar_ensayo() { systemctl stop openloom-ensayo 2>/dev/null || true; rm -f "$ensayo"; systemctl daemon-reload; systemctl reset-failed openloom-ensayo 2>/dev/null || true; }
 quitar_ensayo
 ocupado() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
-systemctl is-active --quiet toma-servidor || ! ocupado "$puerto" || { echo "El puerto $puerto ya es de otro programa" >&2; exit 1; }
+systemctl is-active --quiet openloom-servidor || ! ocupado "$puerto" || { echo "El puerto $puerto ya es de otro programa" >&2; exit 1; }
 ! ocupado "$puerto_ensayo" || { echo "El puerto $puerto_ensayo ya es de otro programa" >&2; exit 1; }
-id -u toma >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin toma
+id -u openloom >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin openloom
 
 sano() {
   local _
@@ -39,16 +39,16 @@ sano() {
 # Primero corre aparte con las mismas restricciones, otra carpeta y otro puerto.
 trap quitar_ensayo EXIT
 sed -e "s|$raiz/actual/|$raiz/.llega/|" \
-  -e "s|^Environment=TOMA_PUERTO=.*|Environment=TOMA_PUERTO=$puerto_ensayo|" \
-  -e 's|^EnvironmentFile=.*|Environment=TOMA_CLAVE=esta-clave-solo-vale-durante-el-ensayo|' \
-  -e '/^EnvironmentFile\|^Environment=TOMA_CLAVE/a Environment=TOMA_ORIGEN=https://ensayo.example' \
-  -e 's|/var/lib/toma|/run/toma-ensayo|' -e 's|^StateDirectory=toma$|RuntimeDirectory=toma-ensayo|' \
+  -e "s|^Environment=OPENLOOM_PUERTO=.*|Environment=OPENLOOM_PUERTO=$puerto_ensayo|" \
+  -e 's|^EnvironmentFile=.*|Environment=OPENLOOM_CLAVE=esta-clave-solo-vale-durante-el-ensayo|' \
+  -e '/^EnvironmentFile\|^Environment=OPENLOOM_CLAVE/a Environment=OPENLOOM_ORIGEN=https://ensayo.example' \
+  -e 's|/var/lib/openloom|/run/openloom-ensayo|' -e 's|^StateDirectory=openloom$|RuntimeDirectory=openloom-ensayo|' \
   -e 's|^StateDirectoryMode|RuntimeDirectoryMode|' -e 's|^Restart=.*|Restart=no|' \
-  toma-servidor.service > "$ensayo"
+  openloom-servidor.service > "$ensayo"
 systemctl daemon-reload
-if ! { systemctl start toma-ensayo && sano "$puerto_ensayo" && systemctl is-active --quiet toma-ensayo; }; then
+if ! { systemctl start openloom-ensayo && sano "$puerto_ensayo" && systemctl is-active --quiet openloom-ensayo; }; then
   echo "El programa nuevo no arranca aquí: no se cambió nada" >&2
-  journalctl "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value toma-ensayo)" -n 20 --no-pager -o cat >&2 || true
+  journalctl "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value openloom-ensayo)" -n 20 --no-pager -o cat >&2 || true
   exit 1
 fi
 quitar_ensayo
@@ -66,22 +66,22 @@ arrancar() {
   local u
   for u in "${propias[@]}"; do ln -sfn "$raiz/actual/$u" "$unidades/$u"; done
   systemctl daemon-reload
-  systemctl enable -q toma-servidor.service toma-copia.timer &&
-    systemctl restart toma-servidor.service toma-copia.timer &&
-    sano "$puerto" && systemctl is-active --quiet toma-servidor.service
+  systemctl enable -q openloom-servidor.service openloom-copia.timer &&
+    systemctl restart openloom-servidor.service openloom-copia.timer &&
+    sano "$puerto" && systemctl is-active --quiet openloom-servidor.service
 }
 apuntar "$version"
 if ! arrancar; then
-  journalctl -u toma-servidor -n 20 --no-pager -o cat >&2 || true
+  journalctl -u openloom-servidor -n 20 --no-pager -o cat >&2 || true
   if [ -n "$anterior" ] && [ "$anterior" != "$version" ] && [ -d "$raiz/$anterior" ]; then
     apuntar "$anterior"
     if arrancar; then echo "La versión nueva no quedó sana: repuesta la anterior" >&2
     else echo "La versión nueva no quedó sana y la anterior tampoco arranca" >&2; fi
   else
-    echo "No quedó sana y no hay otra versión que reponer. Mira: journalctl -u toma-servidor" >&2
+    echo "No quedó sana y no hay otra versión que reponer. Mira: journalctl -u openloom-servidor" >&2
   fi
   exit 1
 fi
 find "$raiz" -mindepth 1 -maxdepth 1 -name 'v-*' ! -name "$version" -exec rm -rf {} +
 rm -rf "$raiz/.llega"
-echo "toma-servidor en marcha en 127.0.0.1:$puerto ($version)"
+echo "openloom-servidor en marcha en 127.0.0.1:$puerto ($version)"

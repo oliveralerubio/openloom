@@ -1,6 +1,6 @@
-# toma
+# OpenLoom
 
-Graba un pedazo de pantalla contigo hablando y, al parar, ya tienes el enlace copiado. Un Loom propio para Linux, alojado en tu servidor, sin cuentas ni telemetría.
+Graba un pedazo de pantalla contigo hablando y, al parar, ya tienes el enlace copiado. Una alternativa abierta a Loom para Linux, alojada en tu servidor, sin cuentas ni telemetría.
 
 ![La página de un video, con su texto, capítulos y comentarios](docs/video.png)
 
@@ -31,11 +31,11 @@ Es nuevo y está hecho para una sola persona dueña. El servidor, las páginas y
    openssl rand -hex 32
    ```
 
-2. **El servidor.** Crea en él `/etc/toma/servidor.env`, de root y con permisos 600:
+2. **El servidor.** Crea en él `/etc/openloom/servidor.env`, de root y con permisos 600:
 
    ```
-   TOMA_CLAVE=la-clave
-   TOMA_ORIGEN=https://videos.example.com
+   OPENLOOM_CLAVE=la-clave
+   OPENLOOM_ORIGEN=https://videos.example.com
    ```
 
    Y desde el PC, con acceso SSH como root:
@@ -52,9 +52,9 @@ Es nuevo y está hecho para una sola persona dueña. El servidor, las páginas y
    ./construir pc && ./instalar pc https://videos.example.com
    ```
 
-   `toma` toma la clave de la variable `TOMA_CLAVE` o, si no está, de [Muster](https://github.com/oliveralerubio/muster) (`native://toma/TOMA_CLAVE`).
+   `openloom` toma la clave de la variable `OPENLOOM_CLAVE` o, si no está, de [Muster](https://github.com/oliveralerubio/muster) (`native://openloom/OPENLOOM_CLAVE`).
 
-`Super + Alt + R` graba y para, `Super + Alt + Shift + R` pausa y `Super + Alt + D` dibuja. `toma --help` muestra el resto. `./instalar quitar-pc` lo quita sin borrar tus grabaciones.
+`Super + Alt + R` graba y para, `Super + Alt + Shift + R` pausa y `Super + Alt + D` dibuja. `openloom --help` muestra el resto. `./instalar quitar-pc` lo quita sin borrar tus grabaciones.
 
 ## Cómo está hecho
 
@@ -63,3 +63,5 @@ Los [specs](specs/) explican qué hace, sus piezas, sus permisos y sus límites.
 ## Licencia
 
 [MIT](LICENSE)
+
+OpenLoom es un proyecto personal, sin relación con Loom ni con Atlassian, ni con otros proyectos del mismo nombre.

@@ -5,7 +5,7 @@
 | 1. Specs y tipos | `specs/`, `nucleo/` | nada |
 | 2. Base | `base/` | 1 |
 | 3. Páginas | `paginas/` | 1 |
-| 4. Orden del PC | `toma/` | 1 |
+| 4. Orden del PC | `openloom/` | 1 |
 | 5. Burbuja | `burbuja/` | 1 |
 | 6. Servidor | `servidor/` | 2 y 3 |
 | 7. Entrega | `construir`, `instalar`, CI, skill de verificación | 6 |

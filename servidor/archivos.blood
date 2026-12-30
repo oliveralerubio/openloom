@@ -1,4 +1,4 @@
-/// Los archivos de `TOMA_DATOS/videos`. De cada video puede haber:
+/// Los archivos de `OPENLOOM_DATOS/videos`. De cada video puede haber:
 /// `.subida` lo que va llegando; `.crudo` lo que espera a `ffmpeg`; `.recorte` por dónde cortarlo;
 /// `.mp4` y `.jpg` lo que se enseña. `.nuevo` y `.mini` son de un `ffmpeg` sin terminar.
 namespace servidor

@@ -1,4 +1,4 @@
-namespace toma
+namespace openloom
 
 /// Qué se graba. El pedazo va en las coordenadas del escritorio, como las da el selector.
 @derive(Eq, Show)

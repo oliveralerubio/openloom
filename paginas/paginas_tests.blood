@@ -1,7 +1,7 @@
 namespace paginas
 
 priv const ID: str = "0123456789ABCDEFGHIJKL"
-priv const BASE: str = "https://toma.example"
+priv const BASE: str = "https://openloom.example"
 priv const AHORA: i64 = 1_797_000_000
 priv const MALO: str = "\"'><script>alert(1)</script>&"
 
@@ -177,7 +177,7 @@ test "los archivos estáticos salen por su nombre" {
         assert a.tipo == "text/javascript; charset=utf-8"
         assert a.bytes.len() > 100
     }
-    let .Some(hoja) = estatico("toma.css") else { fail std.NotFound {} }
+    let .Some(hoja) = estatico("openloom.css") else { fail std.NotFound {} }
     assert hoja.tipo == "text/css; charset=utf-8"
     assert estatico("../base.blood").is_none()
 }

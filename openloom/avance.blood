@@ -1,5 +1,5 @@
 /// Lleva una grabación hasta el final desde donde se haya quedado. Repetirlo no hace nada.
-namespace toma
+namespace openloom
 
 pub enum Final {
     Completa { enlace: str }
@@ -61,7 +61,7 @@ priv fn pedir_paso(dir: str, f: Ficha, paso: Paso, s: Subida, mut cuenta: Cuenta
         .Mandar { desde, largo } => {
             let tramo = std.path.join(dir, "tramo.bin")
             copiar_tramo(f.archivo, desde, largo, tramo) catch { std.sys.IoError { .. } => fail SinRed { causa: "no se pudo leer ${f.archivo}" } }
-            cuenta.pedir("PATCH", "$video/crudo", ["Toma-Posicion: $desde"], .Archivo { ruta: tramo }, 1_800)?
+            cuenta.pedir("PATCH", "$video/crudo", ["OpenLoom-Posicion: $desde"], .Archivo { ruta: tramo }, 1_800)?
         }
         .Cerrar(bytes) => cuenta.pedir("POST", "$video/cerrar", [], .Json { texto: std.json.encode(nucleo.Cierre { bytes: bytes }) }, 60)?
         .Borrar => cuenta.pedir("DELETE", video, [], .Nada, 30)?
@@ -121,7 +121,7 @@ priv fn poner_texto(dir: str, f: Ficha, s: Subida, cfg: Config, mut cuenta: Cuen
     }
 }
 
-/// Una grabación que se quedó a medias porque su `toma` murió. El archivo vale hasta donde llegó.
+/// Una grabación que se quedó a medias porque su `openloom` murió. El archivo vale hasta donde llegó.
 priv fn rescatar(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Falla, std.sys.IoError } {
     let f = leer_ficha(dir)?
     if !(f.fase is .Grabando) { return }

@@ -99,7 +99,7 @@ priv fn vista_previa(v: nucleo.Video, base: str) -> html.Html {
     }
     html"""
     <meta property="og:type" content="video.other">
-    <meta property="og:site_name" content="toma">
+    <meta property="og:site_name" content="OpenLoom">
     <meta property="og:title" content="$titulo">
     <meta property="og:description" content="$descripcion">
     <meta property="og:url" content="$base/$id">

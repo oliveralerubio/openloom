@@ -18,7 +18,7 @@ pub fn main() -> u8 {
 
 priv fn arrancar(c: Config) needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
     std.sys.Fs.make_dir_all(c.datos)?
-    provide { sql.sqlite.Open("${c.datos}/toma.db", .{}), base.AlDia, Disco.Stat(c.datos.clone()), Intentos.Memoria, Taller.Ffmpeg, Entregas.Memoria, App.Toma(c) } {
+    provide { sql.sqlite.Open("${c.datos}/openloom.db", .{}), base.AlDia, Disco.Stat(c.datos.clone()), Intentos.Memoria, Taller.Ffmpeg, Entregas.Memoria, App.OpenLoom(c) } {
         servir(c)?
     }
 }

@@ -33,7 +33,7 @@ pub fn pagina_ajustes(f: Ficha, base: str, ahora: i64) -> str {
         html.Html.empty()
     }
     let cuerpo = html"""
-        <header class="cabecera"><a class="inicio" href="/biblioteca" aria-label="toma, tu biblioteca">${marca()}</a></header>
+        <header class="cabecera"><a class="inicio" href="/biblioteca" aria-label="OpenLoom, tu biblioteca">${marca()}</a></header>
         <main class="ajustes" data-id="$id" data-estado="${f.video.estado}">
         <header class="titular">
         <h1>$titulo</h1>
@@ -73,7 +73,7 @@ priv fn estado_duena(v: nucleo.Video) -> html.Html {
         <h2>Preparando el video</h2><p>Aparecerá aquí solo.</p>
         """,
         .Fallido | .Listo => html"""
-        <h2>No se pudo preparar</h2><p>Lo que se subió sigue en el servidor y el original en tu PC. Prueba a subirlo otra vez con <code>toma subir</code>.</p>
+        <h2>No se pudo preparar</h2><p>Lo que se subió sigue en el servidor y el original en tu PC. Prueba a subirlo otra vez con <code>openloom subir</code>.</p>
         """,
     }
 }

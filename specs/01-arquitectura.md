@@ -2,11 +2,11 @@
 
 ```
 PC                                             VPS
-toma (Blood) ── lanza ─► gpu-screen-recorder
+openloom (Blood) ── lanza ─► gpu-screen-recorder
    │                          │ archivo que solo crece
    ├─ lanza ─► burbuja (Rust) │
    │                          ▼
-   └─ subida por tramos ── HTTPS ─► Caddy ─► toma-servidor (Blood) ─► SQLite y archivos
+   └─ subida por tramos ── HTTPS ─► Caddy ─► openloom-servidor (Blood) ─► SQLite y archivos
    └─ texto, título y capítulos con modelos locales ──► el mismo servidor
 ```
 
@@ -18,7 +18,7 @@ toma (Blood) ── lanza ─► gpu-screen-recorder
 | `base` | Blood | SQLite: guardar, buscar, caducar | HTTP |
 | `paginas` | Blood | De datos a HTML; CSS y JS propios | Base, disco |
 | `servidor` | Blood | Rutas, permisos, archivos, `ffmpeg` | HTML por dentro |
-| `toma` | Blood | Orden del PC: grabar, subir, transcribir | Base |
+| `openloom` | Blood | Orden del PC: grabar, subir, transcribir | Base |
 | `burbuja` | Rust, GTK 4 y layer-shell | Cámara en círculo, cuenta atrás, controles, dibujo | Red |
 
 La captura y la compresión las hace `gpu-screen-recorder`, en la tarjeta gráfica. Reescribirla no aporta nada.
@@ -52,11 +52,11 @@ Una subida a medias espera a su PC hasta que el video caduca. Solo el PC la cier
 
 | Quién | Cómo se reconoce | Qué puede |
 |---|---|---|
-| Dueña desde el navegador | Caddy pide contraseña en `/biblioteca*` y `/api/*`, y añade `X-Toma-Clave` | Todo |
+| Dueña desde el navegador | Caddy pide contraseña en `/biblioteca*` y `/api/*`, y añade `X-OpenLoom-Clave` | Todo |
 | PC | `Authorization: Bearer`, misma clave | Todo |
 | Cualquiera con el enlace | El id, de 128 bits al azar | Ver, comentar y reaccionar en ese video |
 
-- Caddy borra siempre el `X-Toma-Clave` que llegue de fuera.
+- Caddy borra siempre el `X-OpenLoom-Clave` que llegue de fuera.
 - La contraseña del navegador viaja sola, así que todo cambio exige `Sec-Fetch-Site: same-origin` o `Bearer`.
 - La clave de un video la genera el servidor (10 caracteres al azar). Se guarda su huella y tras acertar se da una cookie de ese video.
 - Un video inexistente, caducado o borrado responde lo mismo: 404.
