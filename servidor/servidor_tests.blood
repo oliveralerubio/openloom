@@ -1,0 +1,423 @@
+namespace servidor
+
+priv const CLAVE: str = "clave-de-prueba-de-mas-de-32-letras"
+priv const OTRA: str = "otra-clave-de-prueba-de-mas-de-32-l"
+
+priv fn config() -> Config { Config { clave: CLAVE, datos: "/datos", origen: "https://videos.example.com", puerto: 1 } }
+
+priv layer Disco.Amplio: Disco { fn libre() -> u64 fails { std.sys.IoError } { 100_000_000_000 } }
+
+priv layer Disco.Lleno: Disco { fn libre() -> u64 fails { std.sys.IoError } { nucleo.LIBRE_MIN } }
+
+/// Un `ffmpeg` que acaba al momento y deja un video de 60 s. Falla si el crudo contiene «malo».
+priv layer Taller.Falso: Taller needs { std.sys.Fs } {
+    let actual: Shared<Mutex<Option<Encargo>>> = std.sync.Shared.new_mutex<Option<Encargo>>(.None)
+    fn empezar(move e: Encargo) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(actual) { mut a => a = .Some(move e) }
+    }
+    fn mirar() -> Marcha {
+        let .Some(e) = std.sync.Shared.with_mutex(actual) { mut a => a.take() } else { return .Libre }
+        let crudo = std.sys.Fs.read_text(e.crudo) ?? "malo"
+        if crudo.contains("malo") { return .Acabado { encargo: e, medidas: .None } }
+        let hecho = if e.corte.is_some() { "corto" } else { "video hecho de $crudo" }
+        std.sys.write_text(e.video, hecho) ?? ()
+        std.sys.write_text(e.mini, "jpeg") ?? ()
+        .Acabado { encargo: e, medidas: .Some(base.Medidas { bytes: hecho.len(), duracion_ms: if e.corte.is_some() { 7000 } else { 60_000 }, ancho: 1280, alto: 720 }) }
+    }
+}
+
+priv layer Prueba = {
+    std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null
+    sql.sqlite.Memory, base.AlDia, Disco.Amplio, Intentos.Memoria, Taller.Falso
+}
+
+
+/// Lo que un test hace: todo lo que hay detrás de las rutas menos la red.
+priv layer Todo = { http.App, sql.Db, std.sys.Fs, std.sys.Clock, Taller }
+
+priv const DUENA: str = "Authorization: Bearer clave-de-prueba-de-mas-de-32-letras"
+priv const CADDY: str = "X-Toma-Clave: clave-de-prueba-de-mas-de-32-letras"
+
+priv fn pc(m: http.Method, ruta: str, cuerpo: str = "") -> http.Response needs { http.App } { http.call(m, ruta, DUENA, cuerpo) }
+
+priv fn dicho(r: http.Response) -> str { std.text.from_utf8_lossy(r.body.as_bytes()) }
+
+priv fn posicion_de(r: http.Response) -> str { r.header("toma-posicion") ?? "" }
+
+priv fn video_nuevo() -> str needs { http.App } fails { std.json.Bad } {
+    let r = pc(.Post, "/api/videos", "{\"titulo\":\"Reunión <b>\",\"espacio\":\"personal\"}")
+    assert r.status == 201
+    let c = std.json.decode<nucleo.Creado>(dicho(r))?
+    assert c.enlace == "https://videos.example.com/${c.id}"
+    c.id.clone()
+}
+
+priv fn tramo(id: str, desde: u64, datos: str) -> http.Response needs { http.App } {
+    http.call(.Patch, "/api/videos/$id/crudo", "$DUENA\r\nToma-Posicion: $desde", datos)
+}
+
+/// Dos vueltas: una lo empieza y otra lo recoge.
+priv fn preparar() needs { Todo } fails { sql.Error, std.sys.IoError } {
+    girar(config())?
+    girar(config())?
+}
+
+priv fn estado_de(id: str) -> str needs { http.App } { dicho(http.call(.Get, "/$id/estado")) }
+
+/// Un video de 60 s ya listo.
+priv fn video_listo() -> str needs { Todo } fails { std.json.Bad, sql.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/datos/videos")?
+    let id = video_nuevo()?
+    assert tramo(id, 0, "crudo").status == 204
+    assert pc(.Post, "/api/videos/$id/cerrar", "{\"bytes\":5}").status == 202
+    preparar()?
+    assert estado_de(id) == "{\"estado\":\"listo\"}"
+    id
+}
+
+priv fn poner_una_clave(id: str) -> str needs { http.App } fails { std.json.Bad } {
+    let r = pc(.Post, "/api/videos/$id/clave")
+    assert r.status == 200
+    std.json.decode<nucleo.Clave>(dicho(r))?.clave.clone()
+}
+
+/// La cabecera con la cookie que da esa clave.
+priv fn cookie_de(id: str, clave: str) -> str needs { http.App } {
+    let r = http.call(.Post, "/$id/clave", "", "{\"clave\":\"$clave\"}")
+    assert r.status == 204
+    let dada = r.header("set-cookie") ?? ""
+    assert dada.contains("Path=/$id;") && dada.contains("HttpOnly") && dada.contains("Secure") && dada.contains("SameSite=Lax")
+    "Cookie: ${dada.split(";")[0]}"
+}
+
+priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{archivo}", "toma.css") }
+
+priv fn pasa(r: http.Response) -> bool { r.status != 401 && r.status != 403 }
+
+test "cada ruta de la dueña exige su clave, y los cambios del navegador, su propia página" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        for f in tabla() {
+            let ruta = concreta(f.0, id)
+            let m = f.1.metodo
+            if !es_de_duena(f.1.ruta) {
+                assert pasa(http.call(m, ruta))
+                continue
+            }
+            for malo in ["", "Authorization: Bearer $OTRA", "Authorization: Basic $CLAVE", "X-Toma-Clave: $OTRA", "X-Toma-Clave: ", "$CADDY-y-mas", "Cookie: toma=$CLAVE"] {
+                assert http.call(m, ruta, malo).status == 401
+            }
+            let lee = m is .Get
+            for sitio in ["cross-site", "same-site", "none", ""] {
+                assert pasa(http.call(m, ruta, "$CADDY\r\nSec-Fetch-Site: $sitio")) == lee
+            }
+            assert pasa(http.call(m, ruta, CADDY)) == lee
+        }
+    }
+}
+
+test "la dueña pasa a todas las suyas con Bearer y desde su página" {
+    provide { Prueba, App.Toma(config()) } {
+        for cabecera in [DUENA, "$CADDY\r\nSec-Fetch-Site: same-origin"] {
+            let id = video_listo()?
+            for f in tabla() {
+                if es_de_duena(f.1.ruta) { assert pasa(http.call(f.1.metodo, concreta(f.0, id), cabecera)) }
+            }
+            assert http.call(.Get, "/$id").status == 404
+        }
+    }
+}
+
+test "un video con clave no enseña nada sin la cookie de ese video y de esa clave" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        let otro = video_listo()?
+        let clave = poner_una_clave(id)?
+        let buena = cookie_de(id, clave)
+        let ajena = cookie_de(otro, poner_una_clave(otro)?)
+        for f in tabla() {
+            if es_de_duena(f.1.ruta) || !f.0.contains("{id}") || f.1.ruta is .DarClave { continue }
+            let ruta = concreta(f.0, id)
+            for mala in ["", ajena.clone(), "Cookie: toma=", DUENA, CADDY] {
+                let r = http.call(f.1.metodo, ruta, mala)
+                if f.1.ruta is .Pagina | .Insertar {
+                    assert dicho(r).contains("Este video tiene clave") && !dicho(r).contains("Reunión")
+                } else {
+                    assert r.status == 401 && !dicho(r).contains("listo")
+                }
+            }
+            assert pasa(http.call(f.1.metodo, ruta, buena))
+        }
+        assert dicho(http.call(.Get, "/$id", buena)).contains("Reunión")
+
+        let nueva = poner_una_clave(id)?
+        assert http.call(.Get, "/$id/video", buena).status == 401
+        let cookie_nueva = cookie_de(id, nueva)
+        assert pc(.Delete, "/api/videos/$id/clave").status == 204
+        assert http.call(.Get, "/$id/video").status == 200
+        let _ = poner_una_clave(id)?
+        assert http.call(.Get, "/$id/video", cookie_nueva).status == 401
+    }
+}
+
+test "la biblioteca da el pase de los videos con clave" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        assert pc(.Get, "/biblioteca").header("set-cookie").is_none()
+        let _ = poner_una_clave(id)?
+        for ruta in ["/biblioteca", "/biblioteca/$id"] {
+            let pase = (pc(.Get, ruta).header("set-cookie") ?? "").split(";")[0]
+            assert http.call(.Get, "/$id/video", "Cookie: $pase").status == 200
+        }
+    }
+}
+
+test "diez claves malas por hora y ni la buena entra hasta que pase" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        let clave = poner_una_clave(id)?
+        for _ in 0..INTENTOS_HORA { assert http.call(.Post, "/$id/clave", "", "{\"clave\":\"no\"}").status == 403 }
+        assert http.call(.Post, "/$id/clave", "", "{\"clave\":\"$clave\"}").status == 429
+        std.sys.Clock.Test.advance(std.time.seconds(3601))
+        assert http.call(.Post, "/$id/clave", "", "{\"clave\":\"$clave\"}").status == 204
+    }
+}
+
+test "lo inexistente, lo caducado y lo borrado responden lo mismo" {
+    provide { Prueba, App.Toma(config()) } {
+        let caduco = video_listo()?
+        let conservado = video_listo()?
+        let borrado = video_listo()?
+        assert pc(.Patch, "/api/videos/$conservado", "{\"conservar\":true}").status == 204
+        assert pc(.Delete, "/api/videos/$borrado").status == 204
+        std.sys.Clock.Test.advance(std.time.seconds(2_592_001))
+        for f in tabla() {
+            if es_de_duena(f.1.ruta) || !f.0.contains("{id}") { continue }
+            let nada = http.call(f.1.metodo, concreta(f.0, "aaaaaaaaaaaaaaaaaaaaaa"))
+            assert nada.status == 404
+            for id in [caduco.clone(), borrado.clone(), "corto"] {
+                let r = http.call(f.1.metodo, concreta(f.0, id))
+                assert r.status == 404 && r.headers == nada.headers && dicho(r) == dicho(nada)
+            }
+            assert http.call(f.1.metodo, concreta(f.0, "..%2f..%2fetc%2fpasswd")).status == 404
+        }
+        assert pc(.Get, "/api/videos/$caduco/crudo").status == 404
+        assert !dicho(pc(.Get, "/api/videos")).contains(caduco)
+
+        revisar(config(), ahora())?
+        assert [f.name.clone() for f in std.sys.Fs.list("/datos/videos")?].len() == 2
+        assert http.call(.Get, "/$conservado").status == 200
+    }
+}
+
+test "un tramo solo entra donde termina lo recibido" {
+    provide { Prueba, App.Toma(config()) } {
+        std.sys.Fs.make_dir_all("/datos/videos")?
+        let id = video_nuevo()?
+        assert posicion_de(pc(.Get, "/api/videos/$id/crudo")) == "0"
+        assert posicion_de(tramo(id, 0, "abc")) == "3"
+        for desde in [0u64, 2, 4, std.u64.MAX] {
+            let r = tramo(id, desde, "abc")
+            assert r.status == 409 && posicion_de(r) == "3"
+        }
+        for mala in ["", "-1", "99999999999999999999999", "3x"] {
+            assert http.call(.Patch, "/api/videos/$id/crudo", "$DUENA\r\nToma-Posicion: $mala", "x").status == 400
+        }
+        assert posicion_de(tramo(id, 3, "def")) == "6"
+        assert std.sys.Fs.read_text("/datos/videos/$id.subida")? == "abcdef"
+
+        let falta = pc(.Post, "/api/videos/$id/cerrar", "{\"bytes\":7}")
+        assert falta.status == 409 && posicion_de(falta) == "6"
+        assert pc(.Post, "/api/videos/$id/cerrar", "{\"bytes\":6}").status == 202
+        assert pc(.Post, "/api/videos/$id/cerrar", "{\"bytes\":6}").status == 202
+        assert tramo(id, 6, "tarde").status == 409
+        assert estado_de(id) == "{\"estado\":\"procesando\"}"
+        assert http.call(.Get, "/$id/video").status == 409
+        preparar()?
+        assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == "video hecho de abcdef"
+        assert !std.sys.Fs.exists("/datos/videos/$id.crudo")?
+    }
+}
+
+test "si no cabe se rechaza al empezar" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, base.AlDia, Disco.Lleno, Intentos.Memoria, App.Toma(config()) } {
+        assert pc(.Post, "/api/videos", "{\"titulo\":\"\",\"espacio\":\"personal\"}").status == 507
+    }
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_nuevo()?
+        base.recibir(id, nucleo.TOTAL_MAX, 0)?
+        assert pc(.Post, "/api/videos", "{\"titulo\":\"\",\"espacio\":\"personal\"}").status == 507
+        assert tramo(id, 0, "x").status == 507
+    }
+}
+
+test "lo que ffmpeg no entiende queda Fallido y conserva lo subido" {
+    provide { Prueba, App.Toma(config()) } {
+        std.sys.Fs.make_dir_all("/datos/videos")?
+        let id = video_nuevo()?
+        assert tramo(id, 0, "malo").status == 204
+        assert pc(.Post, "/api/videos/$id/cerrar", "{\"bytes\":4}").status == 202
+        preparar()?
+        preparar()?
+        revisar(config(), ahora())?
+        assert estado_de(id) == "{\"estado\":\"fallido\"}"
+        assert std.sys.Fs.exists("/datos/videos/$id.crudo")?
+    }
+}
+
+test "recortar mueve lo que va por tiempo y no deja lo quitado" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        assert pc(.Put, "/api/videos/$id/texto", "{\"frases\":[{\"desde_ms\":1000,\"hasta_ms\":2000,\"texto\":\"secreto\"},{\"desde_ms\":6000,\"hasta_ms\":7000,\"texto\":\"queda\"}],\"capitulos\":[],\"resumen\":\"\",\"titulo_sugerido\":\"\"}").status == 204
+        for malo in ["{\"desde\":5,\"hasta\":5}", "{\"desde\":0,\"hasta\":62}", "{\"desde\":60,\"hasta\":61}", "{\"desde\":0,\"hasta\":18446744073709551615}"] {
+            assert pc(.Post, "/api/videos/$id/recortar", malo).status == 422
+        }
+        assert pc(.Post, "/api/videos/$id/recortar", "{\"desde\":5,\"hasta\":12}").status == 202
+        assert pc(.Post, "/api/videos/$id/recortar", "{\"desde\":5,\"hasta\":12}").status == 409
+        preparar()?
+        assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == "corto"
+        assert dicho(http.call(.Get, "/$id/subtitulos.vtt")) == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nqueda\n"
+        assert std.sys.Fs.list("/datos/videos")?.len() == 2
+    }
+}
+
+/// Deja los archivos y el estado como los dejaría un corte en ese punto.
+priv fn cortar_en(id: str, e: nucleo.Estado, archivos: Vec<(str, str)>) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    base.poner_estado(id, e)?
+    for clase in ["mp4", "jpg"] { quitar("/datos/videos/$id.$clase")? }
+    for a in archivos { std.sys.write_text("/datos/videos/$id.${a.0}", a.1)? }
+}
+
+test "tras un corte se retoma donde iba" {
+    provide { Prueba, App.Toma(config()) } {
+        let pide = ("recorte", "{\"desde\":5,\"hasta\":12}")
+        let casos: Vec<(nucleo.Estado, Vec<(str, str)>, str)> = [
+            (.Procesando, [("subida", "abc")], "video hecho de abc")
+            (.Procesando, [("crudo", "abc")], "video hecho de abc")
+            (.Procesando, [("crudo", "abc"), ("1.nuevo", "a med")], "video hecho de abc")
+            (.Procesando, [("mp4", "entero")], "entero")
+            (.Procesando, [("mp4", "entero"), pide.clone()], "entero")
+            (.Procesando, [("crudo", "entero"), pide.clone()], "corto")
+            (.Procesando, [("crudo", "entero"), pide.clone(), ("mp4", "corto")], "corto")
+            (.Listo, [("crudo", "entero"), pide.clone(), ("mp4", "corto"), ("1.mini", "resto")], "corto")
+        ]
+        for caso in casos {
+            let id = video_listo()?
+            cortar_en(id, caso.0, caso.1)?
+            if caso.0 is .Procesando { barrer_restos(config())? }
+            revisar(config(), ahora())?
+            preparar()?
+            revisar(config(), ahora())?
+            assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == caso.2
+            for f in std.sys.Fs.list("/datos/videos")? { assert f.name.ends_with(".mp4") || f.name.ends_with(".jpg") }
+        }
+    }
+}
+
+test "la limpieza cierra lo abandonado, borra lo vacío y recoge lo que no es de nadie" {
+    provide { Prueba, App.Toma(config()) } {
+        std.sys.Fs.make_dir_all("/datos/videos")?
+        let con_algo = video_nuevo()?
+        let vacio = video_nuevo()?
+        assert tramo(con_algo, 0, "abc").status == 204
+        std.sys.write_text("/datos/videos/bbbbbbbbbbbbbbbbbbbbbb.mp4", "x")?
+        std.sys.Clock.Test.advance(std.time.seconds(86_399))
+        revisar(config(), ahora())?
+        assert estado_de(con_algo) == "{\"estado\":\"grabando\"}"
+        assert std.sys.Fs.list("/datos/videos")?.len() == 1
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        revisar(config(), ahora())?
+        preparar()?
+        assert estado_de(con_algo) == "{\"estado\":\"listo\"}"
+        assert http.call(.Get, "/$vacio").status == 404
+    }
+}
+
+test "borrar mientras se prepara no deja nada" {
+    provide { Prueba, App.Toma(config()) } {
+        std.sys.Fs.make_dir_all("/datos/videos")?
+        let id = video_nuevo()?
+        assert tramo(id, 0, "abc").status == 204
+        assert pc(.Post, "/api/videos/$id/cerrar", "{\"bytes\":3}").status == 202
+        girar(config())?
+        assert pc(.Delete, "/api/videos/$id").status == 204
+        girar(config())?
+        assert std.sys.Fs.list("/datos/videos")?.is_empty()
+    }
+}
+
+test "los comentarios tienen límites y se pueden cerrar" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        let largo = std.text.join(["ñ" for _ in 0..2000], "")
+        assert http.call(.Post, "/$id/comentarios", "", "{\"autor\":\"\",\"texto\":\"$largo\",\"segundo\":1}").status == 204
+        for malo in ["{\"autor\":\"\",\"texto\":\"${largo}x\",\"segundo\":1}", "{\"autor\":\"\",\"texto\":\"  \",\"segundo\":1}", "{\"autor\":\"$largo\",\"texto\":\"a\",\"segundo\":1}"] {
+            assert http.call(.Post, "/$id/comentarios", "", malo).status == 422
+        }
+        for _ in 1..COMENTARIOS_HORA { assert http.call(.Post, "/$id/comentarios", "", "{\"autor\":\"Ana\",\"texto\":\"<script>\",\"segundo\":18446744073709551615}").status == 204 }
+        assert http.call(.Post, "/$id/comentarios", "", "{\"autor\":\"\",\"texto\":\"otro\",\"segundo\":1}").status == 429
+        assert base.comentarios(id)?[19].segundo == 60
+        assert !dicho(http.call(.Get, "/$id")).contains("<script>")
+
+        assert http.call(.Post, "/$id/reacciones", "", "{\"emoji\":\"👍\",\"segundo\":3}").status == 204
+        assert http.call(.Post, "/$id/reacciones", "", "{\"emoji\":\"🐍\",\"segundo\":3}").status == 422
+        assert pc(.Patch, "/api/videos/$id", "{\"comentarios_abiertos\":false}").status == 204
+        assert http.call(.Post, "/$id/reacciones", "", "{\"emoji\":\"👍\",\"segundo\":3}").status == 403
+        assert http.call(.Post, "/$id/comentarios", "", "{\"autor\":\"\",\"texto\":\"otro\",\"segundo\":1}").status == 403
+        assert pc(.Delete, "/api/comentarios/1").status == 204
+        assert pc(.Delete, "/api/comentarios/1").status == 404
+    }
+}
+
+test "los cambios se validan" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        for malo in ["{\"titulo\":\" \"}", "{\"espacio\":\"\"}", "{\"boton_enlace\":\"javascript:alert(1)\"}", "{\"boton_enlace\":\"//otro.example\"}"] {
+            assert pc(.Patch, "/api/videos/$id", malo).status == 422
+        }
+        assert pc(.Patch, "/api/videos/$id", "{\"titulo\":\"Otro\",\"boton_texto\":\"Ver\",\"boton_enlace\":\"https://example.com\"}").status == 204
+        assert pc(.Patch, "/api/videos/$id", "{\"boton_enlace\":\"\"}").status == 204
+        for malo in ["", "{", "[]", "{\"titulo\":3}", "{\"conservar\":\"si\"}"] {
+            assert pc(.Patch, "/api/videos/$id", malo).status == 400
+        }
+        assert http.call(.Post, "/$id/visita", "", "{\"sesion\":\"a\",\"segundo\":-1}").status == 400
+        assert http.call(.Post, "/$id/visita", "", "{\"sesion\":\"a\",\"segundo\":18446744073709551616}").status == 400
+        assert pc(.Put, "/api/videos/$id/texto", "{\"frases\":[{\"desde_ms\":18446744073709551615,\"hasta_ms\":18446744073709551615,\"texto\":\"x\"}],\"capitulos\":[],\"resumen\":\"\",\"titulo_sugerido\":\"\"}").status == 422
+        assert dicho(pc(.Get, "/api/videos?buscar=otro&espacio=personal")).contains(id)
+        assert dicho(pc(.Get, "/api/videos?espacio=nada")) == "[]"
+    }
+}
+
+test "los rangos se respetan y el archivo entero dice cuánto mide" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        std.sys.Fs.write("/datos/videos/$id.mp4", Vec.filled(5_000_000, 7))?
+        for caso in [("0-", 206u16, "bytes 0-1048575/5000000"), ("10-19", 206, "bytes 10-19/5000000"), ("-5", 206, "bytes 4999995-4999999/5000000"), ("4999999-18446744073709551615", 206, "bytes 4999999-4999999/5000000"), ("5000000-", 416, "bytes */5000000")] {
+            let r = http.call(.Get, "/$id/video", "Range: bytes=${caso.0}")
+            assert r.status == caso.1 && (r.header("content-range") ?? "") == caso.2
+        }
+        for malo in ["bytes=9-1", "bytes=a-b", "bytes=", "bytes=0-1,5-6", "bytes=99999999999999999999999-", "otra=1-2"] {
+            assert http.call(.Get, "/$id/video", "Range: $malo").status != 500
+        }
+        assert pc(.Patch, "/api/videos/$id", "{\"titulo\":\"a\\\"\\r\\nX: ñ/../\"}").status == 204
+        let entero = http.call(.Get, "/$id/video?descargar=1")
+        assert entero.body == .SizedEmpty(5_000_000)
+        assert (entero.header("content-disposition") ?? "").ends_with("filename*=UTF-8''a%22%0D%0AX%3A%20%C3%B1%2F..%2F.mp4")
+    }
+}
+
+test "toda respuesta lleva sus cabeceras y solo insertar se deja meter en otra web" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        for ruta in ["/", "/salud", "/$id", "/$id/insertar", "/$id/video", "/estatico/toma.css", "/estatico/nada", "/api/videos", "/no/hay/nada"] {
+            let r = http.call(.Get, ruta)
+            let csp = r.header("content-security-policy") ?? ""
+            assert csp.contains("default-src 'none'") && csp.ends_with("frame-ancestors 'none'") == !ruta.ends_with("/insertar")
+            assert (r.header("x-content-type-options") ?? "") == "nosniff" && (r.header("x-robots-tag") ?? "") == "noindex"
+            assert (r.header("cache-control") ?? "") == (if ruta == "/estatico/toma.css" { "no-cache" } else { "private, no-store" })
+        }
+        let etag = http.call(.Get, "/estatico/toma.css").header("etag") ?? ""
+        assert http.call(.Get, "/estatico/toma.css", "If-None-Match: $etag").status == 304
+        assert http.call(.Delete, "/$id").status == 405
+    }
+}

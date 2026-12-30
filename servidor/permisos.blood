@@ -1,0 +1,73 @@
+/// Quién puede qué (spec 01, «Permisos»).
+namespace servidor
+
+@derive(Copy)
+pub enum Paso { Pasa, SinClave, OtroSitio }
+
+/// La clave viaja sola en `X-Toma-Clave` porque la pone Caddy: con ella un cambio solo vale si lo
+/// pide la propia página.
+priv fn paso_de_duena(c: Config, req: http.Request) -> Paso {
+    if req.bearer() is .Some(k) && std.crypto.ct_eq(k, c.clave) { return .Pasa }
+    let .Some(k) = req.header("x-toma-clave") else { return .SinClave }
+    if !std.crypto.ct_eq(k, c.clave) { return .SinClave }
+    if solo_lee(req) || (req.header("sec-fetch-site") ?? "") == "same-origin" { .Pasa } else { .OtroSitio }
+}
+
+priv fn solo_lee(req: http.Request) -> bool { req.method() is .Get | .Head }
+
+priv fn azar(largo: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    loop {
+        if nucleo.al_azar(std.sys.Random.bytes(largo * 2)?, largo) is .Some(s) { return s }
+    }
+}
+
+/// `sal.huella`. La clave tiene 59 bits al azar, así que no hace falta una huella lenta.
+priv fn huella(clave: str, sal: str) -> str {
+    "$sal.${std.enc.hex_str(std.crypto.hmac_sha256(sal, clave))}"
+}
+
+priv fn acierta(clave: str, guardada: str) -> bool {
+    std.crypto.ct_eq(huella(clave, guardada.split(".")[0]), guardada)
+}
+
+/// Depende de la huella: cambiar o quitar la clave del video deja sin valor las que ya se dieron.
+priv fn pase(c: Config, id: str, guardada: str) -> str {
+    std.enc.hex_str(std.crypto.hmac_sha256(c.clave, "$id $guardada"))
+}
+
+priv fn trae_pase(c: Config, req: http.Request, id: str, guardada: str) -> bool {
+    let dado = http.Cookie.get(req.header("cookie") ?? "", "toma") ?? ""
+    std.crypto.ct_eq(dado, pase(c, id, guardada))
+}
+
+priv fn con_pase(move r: http.Response, c: Config, id: str, guardada: str) -> http.Response {
+    let opciones = http.CookieOptions { path: "/$id", max_age: .Some(nucleo.CADUCA_S.to_u64()) }
+    r.with_added_header("Set-Cookie", http.Cookie.format("toma", pase(c, id, guardada), opciones) ?? "")
+}
+
+pub const INTENTOS_HORA: u64 = 10
+
+/// Los fallos de clave de la última hora. Viven en memoria: reiniciar los olvida.
+pub service Intentos {
+    fn agotados(id: str, ahora: i64) -> bool
+    fn fallar(id: str, ahora: i64)
+}
+
+pub layer Intentos.Memoria: Intentos {
+    let fallos: Shared<Mutex<Vec<(str, i64)>>> = std.sync.Shared.new_mutex<Vec<(str, i64)>>([])
+
+    fn agotados(id: str, ahora: i64) -> bool {
+        std.sync.Shared.with_mutex(fallos) { mut todos =>
+            todos.retain { f => f.1 > ahora - 3600 }
+            let suyos: u64 = 0
+            for f in todos {
+                if f.0 == id { suyos += 1 }
+            }
+            suyos >= INTENTOS_HORA
+        }
+    }
+
+    fn fallar(id: str, ahora: i64) {
+        std.sync.Shared.with_mutex(fallos) { mut todos => todos.push((id.clone(), ahora)) }
+    }
+}

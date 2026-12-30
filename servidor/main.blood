@@ -1,3 +1,24 @@
 namespace servidor
 
-pub fn main() {}
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let c = Config.leer() catch { MalaConfig { causa } => {
+            std.sys.Stdio.eprintln(causa)
+            return 2
+        } }
+        try {
+            arrancar(c)?
+            0
+        } catch { _ => {
+            std.sys.Stdio.eprintln("el servidor no pudo arrancar o seguir")
+            1
+        } }
+    }
+}
+
+priv fn arrancar(c: Config) needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+    std.sys.Fs.make_dir_all(c.datos)?
+    provide { sql.sqlite.Open("${c.datos}/toma.db", .{}), base.AlDia, Disco.Stat(c.datos.clone()), Intentos.Memoria, Taller.Ffmpeg, Entregas.Memoria, App.Toma(c) } {
+        servir(c)?
+    }
+}

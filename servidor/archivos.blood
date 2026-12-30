@@ -1,0 +1,59 @@
+/// Los archivos de `TOMA_DATOS/videos`. De cada video puede haber:
+/// `.subida` lo que va llegando; `.crudo` lo que espera a `ffmpeg`; `.recorte` por dónde cortarlo;
+/// `.mp4` y `.jpg` lo que se enseña. `.nuevo` y `.mini` son de un `ffmpeg` sin terminar.
+namespace servidor
+
+pub service Disco {
+    /// Bytes libres donde se guardan los videos.
+    fn libre() -> u64 fails { std.sys.IoError }
+}
+
+pub layer Disco.Stat(move carpeta: str): Disco needs { std.sys.Process } {
+    fn libre() -> u64 fails { std.sys.IoError } {
+        let orden = std.sys.command("stat")
+        for a in ["-f", "-c", "%a %S", carpeta.clone()] { std.sys.arg(mut orden, a) }
+        let salida = try { std.sys.Process.run(orden)?.stdout.trim().split(" ") } catch {
+            std.sys.Nonzero { .. } => fail std.sys.io(.Invalid, "")
+            std.sys.IoError { path, kind } => fail std.sys.io(kind, path)
+        }
+        if salida.len() != 2 { fail std.sys.io(.Invalid, "") }
+        (std.num.parse_u64(salida[0]) ?? 0) * (std.num.parse_u64(salida[1]) ?? 0)
+    }
+}
+
+/// Hay sitio para `mas` bytes en el total guardado y para `disco` bytes en el disco.
+priv fn cabe(mas: u64, disco: u64) -> bool needs { sql.Db, Disco } fails { sql.Error, std.sys.IoError } {
+    base.bytes_guardados()? + mas <= nucleo.TOTAL_MAX && Disco.libre()? >= nucleo.LIBRE_MIN + disco
+}
+
+priv fn carpeta(c: Config) -> str { "${c.datos}/videos" }
+
+priv fn ruta(c: Config, id: str, clase: str) -> str { "${c.datos}/videos/$id.$clase" }
+
+/// Cero si no existe.
+priv fn largo(ruta: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(ruta)? { std.sys.Fs.stat(ruta)?.len } else { 0 }
+}
+
+priv fn anadir(ruta: str, tramo: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(ruta, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, tramo)?
+}
+
+/// Los bytes de `desde` a `hasta`, o fallo si el archivo no los tiene.
+priv fn leer_trozo(ruta: str, desde: u64, hasta: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(ruta, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.read_exact_at(fd, desde, hasta - desde)?
+}
+
+priv fn quitar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(ruta)? { std.sys.Fs.remove(ruta)? }
+}
+
+/// La fila primero: un archivo sin fila lo recoge la limpieza, una fila sin archivo no la arregla nadie.
+priv fn borrar_video(c: Config, id: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    base.borrar(id)?
+    for clase in ["subida", "crudo", "recorte", "mp4", "jpg"] { quitar(ruta(c, id, clase))? }
+}

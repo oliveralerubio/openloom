@@ -1,0 +1,145 @@
+/// El servidor en marcha: atiende, gira el taller y manda archivos enteros poco a poco.
+namespace servidor
+
+/// Un archivo que se está mandando entero. `inodo` delata que un recorte lo cambió a medias.
+priv struct Entrega { conexion: http.ConnId, archivo: str, inodo: u64, desde: u64, total: u64 }
+
+/// Lo que se lee de una vez, y lo más que espera en memoria por cada descarga.
+priv const TROZO: u64 = 1_048_576
+priv const TROZOS_POR_VUELTA: u64 = 4
+
+service Entregas {
+    fn poner(move e: Entrega)
+    fn sacar() -> Vec<Entrega>
+}
+
+layer Entregas.Memoria: Entregas {
+    let todas: Shared<Mutex<Vec<Entrega>>> = std.sync.Shared.new_mutex<Vec<Entrega>>([])
+    fn poner(move e: Entrega) { std.sync.Shared.with_mutex(todas) { mut t => t.push(move e) } }
+    fn sacar() -> Vec<Entrega> { std.sync.Shared.with_mutex(todas) { mut t => std.mem.take(mut t) } }
+}
+
+layer Servidor(c: Config): http.StreamApp needs { http.App, Entregas, std.sys.Fs } {
+    let filas: Vec<(str, Fila)> = tabla()
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    /// A quien no trae la clave no se le lee el cuerpo.
+    fn check_head(req: http.Request) -> http.HeadVerdict {
+        if filas.get_view(req.route_id.to_u64()) is .Some(f) && es_de_duena(f.1.ruta) {
+            if negar_a_extranos(c, req) is .Some(n) { return .Reply(vestir(fallo(n.estado, n.texto), false)) }
+        }
+        http.HeadVerdict.for_head(req.head)
+    }
+
+    fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        let cabeza = req.method() is .Head
+        let r = http.App.handle(mut req)
+        if !cabeza && r.body is .SizedEmpty(total) {
+            let archivo = ruta(c, req.param(0) ?? "", "mp4")
+            if (try std.sys.Fs.stat(archivo)) is .Ok(s) && s.len == total && total > 0 {
+                http.write_response(mut tx, move r, date, true, .HeadOnly)
+                Entregas.poner(Entrega { conexion: id, archivo, inodo: s.inode, desde: 0, total })
+                return .StartSse { config: http.SseConfig { max_queue_bytes: 2 * TROZO, write_timeout_ms: LECTURA_MS } }
+            }
+        }
+        http.write_response(mut tx, move r, date, close, if cabeza { .HeadOnly } else { .Full })
+        .Respond
+    }
+
+    fn on_stream_close(_id: http.ConnId, _reason: http.StreamCloseReason) {}
+
+    fn on_upgrade_detach(move detached: http.DetachedConn) { let _ = http.DetachedConn.into_raw(move detached) }
+}
+
+priv fn trozo_de(e: Entrega) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(e.archivo, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if std.sys.Fs.stat_fd(fd)?.inode != e.inodo { fail std.sys.io(.NotFound, "") }
+    std.sys.Fs.read_exact_at(fd, e.desde, std.num.min(TROZO, e.total - e.desde))?
+}
+
+@derive(Copy)
+priv enum Tras { Espera, Sigue, Fin }
+
+/// Manda trozos hasta que el otro lado deje de leer. `Sigue`: aún leía, así que hay que volver ya.
+priv fn empujar(mut reactor: http.Reactor, t: http.SocketTransport, mut e: Entrega, ms: u64) -> Tras needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    for _ in 0..TROZOS_POR_VUELTA {
+        match reactor.stream_queued(e.conexion) {
+            .None => return .Fin
+            .Some(0) => {}
+            .Some(_) => return .Espera
+        }
+        if e.desde == e.total { break }
+        let trozo = trozo_de(e) catch { std.sys.IoError { .. } => break }
+        e.desde += trozo.len()
+        match reactor.push_sse_raw_sockets(t, e.conexion, trozo, ms) {
+            .Sent => {}
+            .Queued => return .Espera
+            _ => return .Fin
+        }
+        if e.desde == e.total { break }
+    } else {
+        return .Sigue
+    }
+    let _ = reactor.close_stream_sockets(t, e.conexion)
+    .Fin
+}
+
+/// Lo mismo que espera el PC por un tramo: con mala red, 8 MB tardan.
+priv const PETICION_MS: u64 = 1_800_000
+/// Un navegador en pausa deja de leer; pasado este rato pedirá otra vez lo que le falte.
+priv const LECTURA_MS: u64 = 300_000
+
+pub const TIC_MS: u64 = 200
+priv const REVISAR_CADA: u64 = 300
+
+/// Atiende hasta que llegue una señal de parar.
+pub fn servir(c: Config) needs { http.App, Entregas, Taller, sql.Db, std.sys.Host } fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    std.sys.Fs.make_dir_all(carpeta(c))?
+    barrer_restos(c)?
+    revisar(c, ahora())?
+    let senales = std.sys.Signals.open([.Int, .Term])?
+    defer senales.close() ?? ()
+    let oido = http.listen_on(http.LOOPBACK, c.puerto)?
+    defer { std.sys.Net.close(move oido) ?? () }
+    provide { Servidor(c) } { atender_todo(c, oido, senales)? }
+}
+
+priv fn atender_todo(c: Config, oido: std.os.Fd, senales: std.sys.SignalWatcher) needs { http.StreamApp, Entregas, Taller, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+    let rutas = http.compile_stream_app()?
+    let red = http.Config { max_body: nucleo.TRAMO_MAX, idle_ms: PETICION_MS, read_progress_ms: 60_000, write_ms: LECTURA_MS }
+    let opciones = http.ServeOptions { config: red, max_conns: 512, tick_ms: .Some(TIC_MS) }
+    let (ciclo, reactor, t) = http.SignalCycle.open(oido, senales, opciones)?
+    defer { ciclo.close(mut reactor); reactor.close_sockets(t) }
+    let despertar = reactor.waker()?
+    defer std.sys.Waker.release(move despertar)
+    let vueltas: u64 = 0
+    while !reactor.is_drained() {
+        let n = ciclo.begin(mut reactor, mut t, senales)?
+        reactor.dispatch_stream_service_sockets(t, rutas, n)?
+        for e in move Entregas.sacar() {
+            match empujar(mut reactor, t, mut e, n.ms) {
+                .Fin => {}
+                .Espera => Entregas.poner(move e)
+                .Sigue => { Entregas.poner(move e); despertar.wake() }
+            }
+        }
+        if ciclo.due(reactor, n.ms).is_some() {
+            vueltas += 1
+            tic(c, vueltas % REVISAR_CADA == 0)
+        }
+        ciclo.end(mut reactor, mut t, n, .Continue)
+    }
+}
+
+/// Un fallo aquí se repite en la vuelta siguiente: no puede tumbar lo que otros están viendo.
+priv fn tic(c: Config, toca_revisar: bool) needs { Taller, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try {
+        girar(c)?
+        if toca_revisar { revisar(c, ahora())? }
+    } catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("falló el disco al preparar o limpiar videos: $kind")
+        e => std.sys.Stdio.eprintln("falló la base al preparar o limpiar videos: $e")
+    }
+}

@@ -1,0 +1,180 @@
+/// La biblioteca y la API: solo con la clave de la dueña.
+namespace servidor
+
+/// Más de once días: ningún video llega, y así ninguna cuenta con milisegundos se desborda.
+priv const MS_MAX: u64 = 1_000_000_000
+
+priv fn atender_duena(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, Disco } fails { Negado, sql.Error, std.sys.IoError, std.os.Errno } {
+    if negar_a_extranos(c, req) is .Some(n) { fail n }
+    match ruta {
+        .Biblioteca => return biblioteca(c, req)?
+        .Lista => return http.Response.json(200, visibles(filtro(req))?)
+        .Crear => return crear(c, cuerpo<nucleo.Nuevo>(req)?)?
+        .BorrarComentario => {
+            base.borrar_comentario(std.num.parse_i64(req.param(0) ?? "") ?? -1)?
+            return hecho()
+        }
+        _ => {}
+    }
+    let v = video_pedido(req)?
+    match ruta {
+        .Ajustes => return ajustes(c, v)?
+        .Tramo => return recibir(c, v, req)?
+        .Posicion => return con_posicion(hecho(), posicion(c, v)?)
+        .Cerrar => return cerrar_subida(c, v, cuerpo<nucleo.Cierre>(req)?.bytes)?
+        .PonerClave => return poner_clave(v.id)?
+        .Recortar => return recortar(c, v, cuerpo<nucleo.Recorte>(req)?)?
+        .Cambiar => cambiar(v.id, cuerpo<nucleo.Cambios>(req)?)?
+        .QuitarClave => base.poner_huella(v.id, .None)?
+        .Texto => poner_texto(v.id, cuerpo<nucleo.Texto>(req)?)?
+        _ => borrar_video(c, v.id)?
+    }
+    hecho()
+}
+
+priv fn filtro(req: http.Request) -> base.Filtro {
+    let campos = http.Form.parse(http.query_text(req.rx, req.head))
+    let espacio = http.Form.get_cloned(campos, "espacio") ?? ""
+    base.Filtro { espacio: if espacio.is_empty() { .None } else { .Some(espacio) }, buscar: http.Form.get_cloned(campos, "buscar") ?? "" }
+}
+
+priv fn visibles(f: base.Filtro) -> Vec<nucleo.Video> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let hora = ahora()
+    let todos = base.listar(f)?
+    todos.retain { v => base.visible(v, hora) }
+    todos
+}
+
+priv fn espacios() -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let hay: Vec<str> = []
+    for v in visibles(base.Filtro {})? {
+        if !hay.contains(v.espacio) { hay.push(v.espacio.clone()) }
+    }
+    hay.sort()
+    hay
+}
+
+/// Con el pase de cada video con clave, para que la dueña lo vea sin escribirla.
+priv fn biblioteca(c: Config, req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let f = filtro(req)
+    let videos = visibles(f)?
+    let pagina = paginas.pagina_biblioteca(paginas.Estante {
+        videos: videos.clone()
+        espacios: espacios()?
+        espacio: f.espacio ?? ""
+        buscar: f.buscar.clone()
+    }, c.origen, ahora())
+    let r = pagina_html(200, pagina)
+    for v in videos { r = abrir(move r, c, v)? }
+    r
+}
+
+priv fn abrir(move r: http.Response, c: Config, v: nucleo.Video) -> http.Response needs { sql.Db } fails { sql.Error } {
+    if !v.con_clave { return r }
+    match base.leer_huella(v.id)? { .Some(h) => con_pase(r, c, v.id, h), .None => r }
+}
+
+priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ficha = paginas.Ficha {
+        capitulos: base.capitulos(v.id)?
+        comentarios: base.comentarios(v.id)?
+        visitas: base.visitas(v.id)?
+        con_subtitulos: !base.frases(v.id)?.is_empty()
+        espacios: espacios()?
+        video: v.clone()
+    }
+    abrir(pagina_html(200, paginas.pagina_ajustes(ficha, c.origen, ahora())), c, v)?
+}
+
+priv fn sin_sitio() -> Negado { Negado { estado: 507, texto: "No queda sitio en el servidor. Borra algún video." } }
+
+priv fn crear(c: Config, n: nucleo.Nuevo) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, Disco } fails { Negado, sql.Error, std.sys.IoError, std.os.Errno } {
+    exigir_largo(n.espacio, 1, 60, "el espacio")?
+    if !cabe(nucleo.TRAMO_MAX, 2 * nucleo.TRAMO_MAX)? { fail sin_sitio() }
+    let id = azar(nucleo.ID_LARGO)?
+    base.crear(id, nucleo.Nuevo { titulo: acortar(n.titulo, 200), espacio: n.espacio.trim() }, ahora())?
+    http.Response.json(201, nucleo.Creado { enlace: "${c.origen}/$id", id })
+}
+
+priv fn posicion(c: Config, v: nucleo.Video) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if esta(v, .Grabando) { largo(ruta(c, v.id, "subida"))? } else { v.bytes }
+}
+
+priv fn con_posicion(move r: http.Response, n: u64) -> http.Response { r.with_added_header("Toma-Posicion", "$n") }
+
+/// Un tramo vale si empieza donde acaba el archivo. El disco también reserva la copia que hará `ffmpeg`.
+priv fn recibir(c: Config, v: nucleo.Video, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, Disco } fails { Negado, sql.Error, std.sys.IoError } {
+    let desde = std.num.parse_u64(req.header("toma-posicion") ?? "") catch { _ => fail Negado { estado: 400, texto: "Falta la posición del tramo." } }
+    let tengo = posicion(c, v)?
+    if !esta(v, .Grabando) || desde != tengo {
+        return con_posicion(fallo(409, "El tramo no empieza donde termina lo recibido."), tengo)
+    }
+    let tramo = req.body_bytes()
+    if tengo + tramo.len() > nucleo.VIDEO_MAX { fail Negado { estado: 413, texto: "El video pasa de 4 GB." } }
+    if !cabe(tramo.len(), tengo + 2 * tramo.len())? { fail sin_sitio() }
+    anadir(ruta(c, v.id, "subida"), tramo)?
+    base.recibir(v.id, tengo + tramo.len(), ahora())?
+    con_posicion(hecho(), tengo + tramo.len())
+}
+
+priv fn cerrar_subida(c: Config, v: nucleo.Video, bytes: u64) -> http.Response needs { sql.Db, std.sys.Fs } fails { Negado, sql.Error, std.sys.IoError } {
+    if esta(v, .Grabando) {
+        let tengo = posicion(c, v)?
+        if bytes != tengo { return con_posicion(fallo(409, "Falta una parte del video."), tengo) }
+        if tengo == 0 { fail invalido("El video está vacío.") }
+        cerrar(c, v.id)?
+    }
+    http.Response.empty(202)
+}
+
+priv fn cambiar(id: str, n: nucleo.Cambios) needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+    exigir_largo(n.titulo ?? "-", 1, 200, "el título")?
+    exigir_largo(n.espacio ?? "-", 1, 60, "el espacio")?
+    exigir_largo(n.boton_texto ?? "", 0, 60, "el botón")?
+    let enlace = n.boton_enlace ?? ""
+    exigir_largo(enlace, 0, 2000, "el enlace")?
+    if !enlace.trim().is_empty() && !es_web(enlace.trim()) { fail invalido("El enlace debe empezar por https://.") }
+    base.cambiar(id, nucleo.Cambios {
+        titulo: limpio(n.titulo)
+        espacio: limpio(n.espacio)
+        conservar: n.conservar
+        comentarios_abiertos: n.comentarios_abiertos
+        boton_texto: limpio(n.boton_texto)
+        boton_enlace: limpio(n.boton_enlace)
+    }, ahora())?
+}
+
+priv fn limpio(s: Option<str>) -> Option<str> {
+    match s { .Some(t) => .Some(t.trim()), .None => .None }
+}
+
+priv fn poner_clave(id: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let clave = azar(nucleo.CLAVE_LARGO)?
+    base.poner_huella(id, .Some(huella(clave, azar(16)?)))?
+    http.Response.json(200, nucleo.Clave { clave })
+}
+
+/// Lo escriben modelos: lo que sobra se corta en vez de rechazarse.
+priv fn poner_texto(id: str, t: nucleo.Texto) needs { sql.Db } fails { Negado, sql.Error } {
+    for f in t.frases {
+        if f.desde_ms > f.hasta_ms || f.hasta_ms > MS_MAX { fail invalido("Una frase tiene mal el tiempo.") }
+    }
+    for cap in t.capitulos {
+        if cap.desde_ms > MS_MAX { fail invalido("Un capítulo tiene mal el tiempo.") }
+    }
+    base.poner_texto(id, nucleo.Texto {
+        frases: [nucleo.Frase { desde_ms: f.desde_ms, hasta_ms: f.hasta_ms, texto: acortar(f.texto, 2000) } for f in t.frases]
+        capitulos: [nucleo.Capitulo { desde_ms: cap.desde_ms, titulo: acortar(cap.titulo, 200) } for cap in t.capitulos]
+        resumen: acortar(t.resumen, 5000)
+        titulo_sugerido: acortar(t.titulo_sugerido, 200)
+    })?
+}
+
+priv fn recortar(c: Config, v: nucleo.Video, r: nucleo.Recorte) -> http.Response needs { sql.Db, std.sys.Fs, Disco } fails { Negado, sql.Error, std.sys.IoError } {
+    if !esta(v, .Listo) { fail Negado { estado: 409, texto: "El video todavía no está listo." } }
+    let fin = v.duracion_ms / 1000 + 1
+    if r.desde >= r.hasta || r.hasta > fin || r.desde * 1000 >= v.duracion_ms { fail invalido("Ese recorte no cabe en el video.") }
+    if !cabe(0, v.bytes)? { fail sin_sitio() }
+    empezar_recorte(c, v.id, r)?
+    http.Response.empty(202)
+}

@@ -1,0 +1,128 @@
+/// Lo que puede quien tiene el enlace.
+namespace servidor
+
+/// Lo más que lleva una respuesta por rangos. Está en memoria mientras el otro lado la lee, así que
+/// con 1 MB caben unas cien personas con la red parada en los 150 MB del servicio.
+priv const RANGO_MAX: u64 = 1_048_576
+priv const COMENTARIOS_HORA: u64 = 20
+
+priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, Intentos } fails { Negado, sql.Error, std.sys.IoError } {
+    if ruta is .Salud { return http.Response.text(200, "bien\n") }
+    if ruta is .Estatico { return estatico(req)? }
+    let v = video_pedido(req)?
+    if base.leer_huella(v.id)? is .Some(guardada) {
+        if ruta is .DarClave { return dar_clave(c, v.id, guardada, req)? }
+        if !trae_pase(c, req, v.id, guardada) {
+            if ruta is .Pagina | .Insertar { return pagina_html(200, paginas.pagina_clave(v.id)) }
+            fail Negado { estado: 401, texto: "Este video tiene clave." }
+        }
+    }
+    match ruta {
+        .Pagina => return pagina_html(200, paginas.pagina_video(vista(v)?, c.origen))
+        .Insertar => return pagina_html(200, paginas.pagina_insertar(vista(v)?, c.origen))
+        .Estado => return http.Response.json(200, EstadoDe { estado: v.estado.clone() })
+        .DarClave => return hecho()
+        _ => {}
+    }
+    if !esta(v, .Listo) { fail Negado { estado: 409, texto: "El video todavía no está listo." } }
+    match ruta {
+        .Video => ver(c, v, req)?
+        .Miniatura => miniatura(c, v.id)?
+        .Subtitulos => http.Response.text(200, nucleo.vtt(base.frases(v.id)?)).with_content_type("text/vtt; charset=utf-8")
+        .Comentar => comentar(v, cuerpo<nucleo.ComentarioNuevo>(req)?)?
+        .Reaccionar => reaccionar(v, cuerpo<nucleo.ReaccionNueva>(req)?)?
+        _ => visitar(v, cuerpo<nucleo.VisitaNueva>(req)?)?
+    }
+}
+
+@derive(std.Json)
+priv struct EstadoDe { estado: str }
+
+priv fn vista(v: nucleo.Video) -> paginas.Vista needs { sql.Db } fails { sql.Error } {
+    paginas.Vista {
+        frases: base.frases(v.id)?
+        capitulos: base.capitulos(v.id)?
+        comentarios: base.comentarios(v.id)?
+        reacciones: base.reacciones(v.id)?
+        video: v.clone()
+    }
+}
+
+priv fn estatico(req: http.Request) -> http.Response fails { Negado } {
+    let .Some(e) = paginas.estatico(req.param(0) ?? "") else { fail Negado { estado: 404, texto: "No existe." } }
+    let etag = "\"${std.enc.hex_str(std.crypto.blake2s_256(e.bytes))[0..32]}\""
+    let r = if (req.header("if-none-match") ?? "").contains(etag) {
+        http.Response.status(304)
+    } else {
+        http.Response.bytes(200, e.bytes.clone()).with_content_type(e.tipo)
+    }
+    r.with_added_header("ETag", etag).with_added_header("Cache-Control", "no-cache")
+}
+
+priv fn dar_clave(c: Config, id: str, guardada: str, req: http.Request) -> http.Response needs { std.sys.Clock, Intentos } fails { Negado } {
+    if Intentos.agotados(id, ahora()) { fail Negado { estado: 429, texto: "Demasiados intentos. Prueba otra vez en una hora." } }
+    if !acierta(cuerpo<nucleo.Clave>(req)?.clave, guardada) {
+        Intentos.fallar(id, ahora())
+        fail Negado { estado: 403, texto: "Esa no es la clave." }
+    }
+    con_pase(hecho(), c, id, guardada)
+}
+
+/// Entero sale con `SizedEmpty`: la respuesta dice cuánto mide y `entrega` manda los bytes.
+priv fn ver(c: Config, v: nucleo.Video, req: http.Request) -> http.Response needs { std.sys.Fs } fails { std.sys.IoError } {
+    let archivo = ruta(c, v.id, "mp4")
+    let total = largo(archivo)?
+    let descargar = http.Form.get_view(http.Form.parse(http.query_text(req.rx, req.head)), "descargar").is_some()
+    let entero = http.Response { status: 200, content_type: "video/mp4", headers: "", body: .SizedEmpty(total) }
+    if descargar {
+        let nombre = ""
+        std.url.encode_component(mut nombre, if v.titulo.trim().is_empty() { "video" } else { v.titulo.trim() })
+        return entero.with_added_header("Content-Disposition", "attachment; filename=\"video.mp4\"; filename*=UTF-8''$nombre.mp4")
+    }
+    match http.parse_byte_range(req.header("range") ?? "", total) {
+        .Satisfied(r) => {
+            let fin = std.num.min(r.end, r.start + RANGO_MAX)
+            http.Response.bytes(206, leer_trozo(archivo, r.start, fin)?)
+                .with_content_type("video/mp4")
+                .with_added_header("Accept-Ranges", "bytes")
+                .with_added_header("Content-Range", "bytes ${r.start}-${fin - 1}/$total")
+        }
+        .Unsatisfiable => http.Response.empty(416).with_added_header("Content-Range", "bytes */$total")
+        .None | .Ignore => entero.with_added_header("Accept-Ranges", "bytes")
+    }
+}
+
+priv fn miniatura(c: Config, id: str) -> http.Response needs { std.sys.Fs } fails { Negado, std.sys.IoError } {
+    let archivo = ruta(c, id, "jpg")
+    if !std.sys.Fs.exists(archivo)? { fail Negado { estado: 404, texto: "No hay miniatura." } }
+    http.Response.bytes(200, std.sys.Fs.read(archivo)?).with_content_type("image/jpeg")
+}
+
+/// Un segundo que cae dentro del video, venga lo que venga.
+priv fn dentro(v: nucleo.Video, segundo: u64) -> u64 { std.num.min(segundo, v.duracion_ms / 1000) }
+
+priv fn exigir_abierto(v: nucleo.Video) fails { Negado } {
+    if !v.comentarios_abiertos { fail Negado { estado: 403, texto: "Este video no admite comentarios." } }
+}
+
+priv fn comentar(v: nucleo.Video, n: nucleo.ComentarioNuevo) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+    exigir_abierto(v)?
+    exigir_largo(n.texto, 1, 2000, "el comentario")?
+    exigir_largo(n.autor, 0, 80, "el nombre")?
+    if base.comentarios_recientes(v.id, ahora())? >= COMENTARIOS_HORA { fail Negado { estado: 429, texto: "Hay demasiados comentarios seguidos. Prueba en un rato." } }
+    let _ = base.comentar(v.id, nucleo.ComentarioNuevo { autor: n.autor.trim(), texto: n.texto.trim(), segundo: dentro(v, n.segundo) }, ahora())?
+    hecho()
+}
+
+priv fn reaccionar(v: nucleo.Video, r: nucleo.ReaccionNueva) -> http.Response needs { sql.Db } fails { Negado, sql.Error } {
+    exigir_abierto(v)?
+    if !nucleo.emojis().contains(r.emoji) { fail invalido("Esa reacción no está entre las que hay.") }
+    base.reaccionar(v.id, nucleo.ReaccionNueva { emoji: r.emoji.clone(), segundo: dentro(v, r.segundo) })?
+    hecho()
+}
+
+priv fn visitar(v: nucleo.Video, n: nucleo.VisitaNueva) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+    if n.sesion.is_empty() || n.sesion.len() > 64 { fail invalido("Falta la sesión.") }
+    base.visitar(v.id, nucleo.VisitaNueva { sesion: n.sesion.clone(), segundo: dentro(v, n.segundo) }, ahora())?
+    hecho()
+}

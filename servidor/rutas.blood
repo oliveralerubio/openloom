@@ -1,0 +1,169 @@
+/// Las rutas del spec 02, quién pasa a cada una y lo que toda respuesta lleva.
+namespace servidor
+
+@derive(Copy, Eq)
+priv enum Ruta {
+    Salud, Estatico, Pagina, Insertar, DarClave, Video, Miniatura, Subtitulos, Estado, Comentar, Reaccionar, Visitar
+    Biblioteca, Ajustes, Crear, Tramo, Posicion, Cerrar, Lista, Cambiar, PonerClave, QuitarClave, Texto, Recortar, Borrar, BorrarComentario
+}
+
+@derive(Copy)
+priv struct Fila { ruta: Ruta, metodo: http.Method, cuerpo_max: u64 = 0 }
+
+/// Lo que cabe en un cuerpo que no es ni video ni texto.
+priv const CUERPO: u64 = 65_536
+
+priv fn tabla() -> Vec<(str, Fila)> {
+    [
+        ("/salud", Fila { ruta: .Salud, metodo: .Get })
+        ("/estatico/{archivo}", Fila { ruta: .Estatico, metodo: .Get })
+        ("/{id}", Fila { ruta: .Pagina, metodo: .Get })
+        ("/{id}/insertar", Fila { ruta: .Insertar, metodo: .Get })
+        ("/{id}/clave", Fila { ruta: .DarClave, metodo: .Post, cuerpo_max: CUERPO })
+        ("/{id}/video", Fila { ruta: .Video, metodo: .Get })
+        ("/{id}/miniatura", Fila { ruta: .Miniatura, metodo: .Get })
+        ("/{id}/subtitulos.vtt", Fila { ruta: .Subtitulos, metodo: .Get })
+        ("/{id}/estado", Fila { ruta: .Estado, metodo: .Get })
+        ("/{id}/comentarios", Fila { ruta: .Comentar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/{id}/reacciones", Fila { ruta: .Reaccionar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/{id}/visita", Fila { ruta: .Visitar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/biblioteca", Fila { ruta: .Biblioteca, metodo: .Get })
+        ("/biblioteca/{id}", Fila { ruta: .Ajustes, metodo: .Get })
+        ("/api/videos", Fila { ruta: .Crear, metodo: .Post, cuerpo_max: CUERPO })
+        ("/api/videos/{id}/crudo", Fila { ruta: .Tramo, metodo: .Patch, cuerpo_max: nucleo.TRAMO_MAX })
+        ("/api/videos/{id}/crudo", Fila { ruta: .Posicion, metodo: .Get })
+        ("/api/videos/{id}/cerrar", Fila { ruta: .Cerrar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/api/videos", Fila { ruta: .Lista, metodo: .Get })
+        ("/api/videos/{id}", Fila { ruta: .Cambiar, metodo: .Patch, cuerpo_max: CUERPO })
+        ("/api/videos/{id}/clave", Fila { ruta: .PonerClave, metodo: .Post, cuerpo_max: CUERPO })
+        ("/api/videos/{id}/clave", Fila { ruta: .QuitarClave, metodo: .Delete })
+        ("/api/videos/{id}/texto", Fila { ruta: .Texto, metodo: .Put, cuerpo_max: nucleo.TRAMO_MAX })
+        ("/api/videos/{id}/recortar", Fila { ruta: .Recortar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/api/videos/{id}", Fila { ruta: .Borrar, metodo: .Delete })
+        ("/api/comentarios/{n}", Fila { ruta: .BorrarComentario, metodo: .Delete })
+    ]
+}
+
+/// Una respuesta que no es la buena, con una frase que se puede mostrar.
+pub struct Negado { pub estado: u16, pub texto: str }
+
+/// Igual para lo que nunca existió, lo caducado y lo borrado.
+priv fn no_existe() -> Negado { Negado { estado: 404, texto: "Este video no existe o ya no está disponible." } }
+
+priv fn invalido(texto: str) -> Negado { Negado { estado: 422, texto: texto.clone() } }
+
+pub layer App.Toma(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, Disco, Intentos } {
+    let filas: Vec<(str, Fila)> = tabla()
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for i in 0..filas.len() {
+            b.add(filas[i].1.metodo, filas[i].0, i.to_u32(), http.RoutePolicy { max_body: .Some(filas[i].1.cuerpo_max) })?
+        }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let .Some(fila) = filas.get_view(req.route_id.to_u64()) else { return vestir(sin_ruta(req), false) }
+        let ruta = fila.1.ruta
+        let r = try {
+            if es_de_duena(ruta) { atender_duena(c, ruta, req)? } else { atender(c, ruta, req)? }
+        } catch {
+            Negado { estado, texto } => fallo(estado, texto)
+            sql.Error.NotFound => fallo(404, no_existe().texto)
+            sql.Error.ForeignKeyViolation { .. } => fallo(404, no_existe().texto)
+            std.sys.IoError { kind, .. } => averia("el disco: $kind")
+            std.os.Errno { .. } => averia("el azar")
+            e => averia("la base: $e")
+        }
+        let pagina = ruta is .Pagina | .Insertar | .Ajustes
+        vestir(if pagina && r.status == 404 { pagina_html(404, paginas.pagina_no_existe()) } else { r }, ruta is .Insertar)
+    }
+}
+
+priv fn es_de_duena(r: Ruta) -> bool {
+    !(r is .Salud | .Estatico | .Pagina | .Insertar | .DarClave | .Video | .Miniatura | .Subtitulos | .Estado | .Comentar | .Reaccionar | .Visitar)
+}
+
+/// `None` si puede pasar. También corre antes de leer el cuerpo.
+priv fn negar_a_extranos(c: Config, req: http.Request) -> Option<Negado> {
+    match paso_de_duena(c, req) {
+        .Pasa => .None
+        .SinClave => .Some(Negado { estado: 401, texto: "Hace falta la clave de la dueña." })
+        .OtroSitio => .Some(Negado { estado: 403, texto: "Este cambio solo se puede pedir desde la biblioteca." })
+    }
+}
+
+priv fn sin_ruta(req: http.Request) -> http.Response {
+    if req.match_status == 405 { return http.Response.wrong_method(req.allow) }
+    pagina_html(404, paginas.pagina_no_existe())
+}
+
+/// `insertar` deja que otra web muestre la respuesta dentro.
+priv fn vestir(move r: http.Response, insertar: bool) -> http.Response {
+    let marco = if insertar { "*" } else { "'none'" }
+    let v = r.with_added_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors $marco")
+        .with_added_header("X-Content-Type-Options", "nosniff")
+        .with_added_header("Referrer-Policy", "no-referrer")
+        .with_added_header("X-Robots-Tag", "noindex")
+    if v.header("cache-control").is_some() { v } else { v.with_added_header("Cache-Control", "private, no-store") }
+}
+
+priv fn fallo(estado: u16, texto: str) -> http.Response {
+    http.Response.json(estado, nucleo.Fallo { error: texto.clone() })
+}
+
+/// Al registro solo va qué pieza falló, nunca de quién ni con qué.
+priv fn averia(que: str) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("falló $que")
+    fallo(500, "Algo falló en el servidor. Inténtalo otra vez.")
+}
+
+priv fn pagina_html(estado: u16, move texto: str) -> http.Response {
+    http.Response.text(estado, move texto).with_content_type("text/html; charset=utf-8")
+}
+
+priv fn hecho() -> http.Response { http.Response.no_content() }
+
+priv fn ahora() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// El video que nombra la ruta. El id se mira antes de tocar nada.
+priv fn video_pedido(req: http.Request) -> nucleo.Video needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+    let id = req.param(0) ?? ""
+    if !nucleo.es_id(id) { fail no_existe() }
+    let hora = ahora()
+    match base.leer(id)? {
+        .Some(v) if base.visible(v, hora) => v
+        _ => fail no_existe()
+    }
+}
+
+priv fn esta(v: nucleo.Video, e: nucleo.Estado) -> bool { v.estado == e.nombre() }
+
+priv fn cuerpo<T: std.Json>(req: http.Request) -> T fails { Negado } {
+    let texto = std.bytes.to_str(req.body_bytes()) catch { _ => fail Negado { estado: 400, texto: "El mensaje no se entiende." } }
+    std.json.decode<T>(texto) catch { _ => fail Negado { estado: 400, texto: "El mensaje no se entiende." } }
+}
+
+priv fn letras(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Sin blancos alrededor y con `max` letras como mucho.
+priv fn acortar(s: str, max: u64) -> str {
+    let limpio = s.trim()
+    let salida = ""
+    let n: u64 = 0
+    for l in limpio.chars() {
+        if n == max { break }
+        std.text.push_char(mut salida, l)
+        n += 1
+    }
+    salida
+}
+
+priv fn exigir_largo(s: str, min: u64, max: u64, que: str) fails { Negado } {
+    let n = letras(s.trim())
+    if n < min { fail invalido("Falta $que.") }
+    if n > max { fail invalido("Es demasiado largo: $que admite $max letras.") }
+}
