@@ -1,0 +1,2 @@
+# Lo demás tiene valores de fábrica: espacio, audio, camara, clave, agente y modelo.
+servidor = "https://videos.oliverarubio.com"

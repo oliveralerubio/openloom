@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+# Solo pruebas. Desplegar es «./instalar servidor personal» desde el PC: en el VPS, el usuario del CI
+# no tiene permiso para instalar este servicio.
+jobs:
+  blood:
+    name: Blood, servidor y guiones
+    runs-on: ci-docker
+    timeout-minutes: 20
+    env:
+      BLOOD_CC: clang-18
+    steps:
+      - uses: actions/checkout@v4
+      # Lo que ya traiga la imagen runner-ci no se baja.
+      - name: Herramientas
+        run: |
+          if ! command -v clang-18 || ! command -v shellcheck; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends clang-18 lld-18 binutils shellcheck
+          fi
+          if [ ! -x ~/.blood/toolchains/v0.0.28/blood ]; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" \
+              https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+            sh "$RUNNER_TEMP/blood.sh" --version 0.0.28
+          fi
+      - run: ./construir prueba blood
+      - run: ./construir servidor
+      - run: shellcheck construir instalar despliegue/servidor/instalar.sh
+
+  # En ci-host: Ubuntu 24.04 no tiene gtk4-layer-shell ni libjpeg-turbo 3.
+  burbuja:
+    name: Burbuja
+    runs-on: ci-host
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./construir prueba burbuja

@@ -1,0 +1,9 @@
+	# toma: si su servidor se cae a mitad de una respuesta, Caddy apunta la petición entera. Que no
+	# queden ahí ni la clave ni los ids de los videos. Va dentro del bloque global, el primero del archivo.
+	log default {
+		format filter {
+			request>headers>X-Toma-Clave delete
+			request>headers>Referer delete
+			request>uri regexp "[0-9A-Za-z]{22}" "ID"
+		}
+	}

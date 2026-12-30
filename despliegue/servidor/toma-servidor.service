@@ -1,0 +1,63 @@
+[Unit]
+Description=toma: los videos y su biblioteca
+Wants=network-online.target
+After=network-online.target
+# Nunca se rinde: si algo externo falla, vuelve solo cuando se arregle.
+StartLimitIntervalSec=0
+
+[Service]
+User=toma
+Group=toma
+Environment=TOMA_PUERTO=18120
+Environment=TOMA_DATOS=/var/lib/toma
+Environment=TOMA_ORIGEN=https://videos.oliverarubio.com
+# Solo la clave. La escribe una persona una vez; instalar nunca la toca.
+EnvironmentFile=/etc/toma/servidor.env
+ExecStart=/usr/local/lib/toma/actual/toma-servidor
+WorkingDirectory=/var/lib/toma
+StateDirectory=toma
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
+
+# Cede el paso a lo demás del VPS.
+CPUWeight=20
+IOWeight=20
+# 150 MB para el servidor y el resto para ffmpeg: la miniatura de un video 4K pidió 274 MB con 6 hilos.
+# Si se pasa, cae ffmpeg y no el servidor.
+MemoryMax=400M
+OOMPolicy=continue
+TasksMax=128
+LimitCORE=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

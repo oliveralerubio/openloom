@@ -38,6 +38,7 @@ pub enum Evento {
     Lista,
     Contada,
     Pedir { que: Peticion },
+    Dibujando { si: bool },
     Error { texto: String },
 }
 
@@ -100,6 +101,10 @@ mod pruebas {
                     que: Peticion::Descartar,
                 },
                 r#"{"evento":"pedir","que":"descartar"}"#,
+            ),
+            (
+                Evento::Dibujando { si: true },
+                r#"{"evento":"dibujando","si":true}"#,
             ),
             (
                 Evento::Error {

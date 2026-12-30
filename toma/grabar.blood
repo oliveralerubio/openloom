@@ -150,7 +150,6 @@ priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys
     let g = abrir_grabadora(p.fuente, p.encoger, p.audio, f.archivo, dir)?
     s.estado = "grabando"
     let pausada = false
-    let dibujando = false
     let grabado: u64 = 0
     let antes = std.sys.Clock.now()
     let fin = loop {
@@ -169,10 +168,7 @@ priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys
                         if !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"pausada\",\"si\":$pausada}") }
                     }
                 }
-                .Dibujar => {
-                    dibujando = !dibujando
-                    if !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"dibujar\",\"si\":$dibujando}") }
-                }
+                .Dibujar => { if !burbuja.is_empty() { burbuja[0].alternar_dibujo() } }
                 _ => break que
             }
         }

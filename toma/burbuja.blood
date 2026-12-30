@@ -1,12 +1,17 @@
 /// La cámara en círculo, la cuenta atrás y los controles: otro programa, con una línea JSON por mensaje.
 namespace toma
 
-pub struct Burbuja { hijo: std.sys.IoChild, resto: std.bytes.Bytes }
+pub struct Burbuja {
+    hijo: std.sys.IoChild,
+    resto: std.bytes.Bytes,
+    /// Lo último que contó: también se entra y se sale con su botón y con Esc.
+    dibujando: bool = false,
+}
 
-pub enum Suceso { Lista, Contada, Pide { p: Pedido }, Error { texto: str }, Cerrada, Nada }
+pub enum Suceso { Lista, Contada, Pide { p: Pedido }, Dibujando { si: bool }, Error { texto: str }, Cerrada, Nada }
 
 @derive(std.Json)
-pub struct Evento { evento: str, que: Option<str>, texto: Option<str> }
+pub struct Evento { evento: str, que: Option<str>, texto: Option<str>, si: Option<bool> }
 
 /// `None` si no está instalada.
 priv fn abrir_burbuja(zona: Zona, camara: str, fuera: bool) -> Option<Burbuja> needs { std.sys.Process } {
@@ -33,6 +38,12 @@ priv fn leer_suceso(linea: str) -> Suceso {
                 _ => .Nada
             }
         }
+        "dibujando" => {
+            match e.si {
+                .Some(si) => .Dibujando { si: si }
+                .None => .Nada
+            }
+        }
         _ => .Nada
     }
 }
@@ -51,13 +62,18 @@ pub fn Burbuja.oir(mut b: Burbuja, ms: u64) -> Suceso {
     }
     let linea = std.text.from_utf8_lossy(b.resto.view_of()[0..corte])
     b.resto = std.bytes.Bytes.from_vec(b.resto.view_of()[corte + 1..].to_vec())
-    leer_suceso(linea)
+    let suceso = leer_suceso(linea)
+    if suceso is .Dibujando(si) { b.dibujando = si }
+    suceso
 }
 
 /// Si ya no escucha da igual: `oir` dirá que se cerró.
 pub fn Burbuja.ordenar(mut b: Burbuja, json: str) {
     std.sys.IoChild.write_all(mut b.hijo, "$json\n") ?? ()
 }
+
+/// Pide lo contrario de lo que hay. `dibujando` solo cambia cuando ella lo cuenta.
+pub fn Burbuja.alternar_dibujo(mut b: Burbuja) { b.ordenar("{\"orden\":\"dibujar\",\"si\":${!b.dibujando}}") }
 
 priv fn cerrar_burbuja(move b: Burbuja) needs { std.sys.Process } {
     b.ordenar("{\"orden\":\"salir\"}")

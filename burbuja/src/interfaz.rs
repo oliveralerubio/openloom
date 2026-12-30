@@ -267,6 +267,7 @@ impl Interfaz {
             KeyboardMode::None
         });
         self.actualizar_entrada();
+        emitir(&Evento::Dibujando { si });
     }
 
     fn actualizar_entrada(&self) {

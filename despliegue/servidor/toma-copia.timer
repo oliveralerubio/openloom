@@ -1,0 +1,10 @@
+[Unit]
+Description=toma: copia diaria de la base
+
+[Timer]
+OnCalendar=*-*-* 04:40:00
+RandomizedDelaySec=10min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

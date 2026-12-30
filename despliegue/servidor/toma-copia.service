@@ -1,0 +1,43 @@
+[Unit]
+Description=toma: copia diaria de la base, sin los videos
+
+[Service]
+Type=oneshot
+User=toma
+Group=toma
+ExecStart=/usr/bin/python3 -I /usr/local/lib/toma/actual/copia.py /var/lib/toma /var/lib/toma-copias
+StateDirectory=toma toma-copias
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=10min
+# Con siete copias, nunca más de 1,8 GB. Una base mayor hace fallar la copia, y se ve en systemctl --failed.
+LimitFSIZE=256M
+CPUWeight=20
+IOWeight=20
+MemoryMax=150M
+LimitCORE=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM

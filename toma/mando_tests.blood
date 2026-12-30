@@ -58,7 +58,27 @@ test "lo que cuenta la burbuja" {
     assert leer_suceso("{\"evento\":\"lista\"}") is .Lista
     assert leer_suceso("{\"evento\":\"pedir\",\"que\":\"pausa\"}") is .Pide(.Pausa)
     assert leer_suceso("{\"evento\":\"error\",\"texto\":\"x\"}") is .Error("x")
-    for l in ["", "{", "{\"evento\":\"pedir\",\"que\":\"volar\"}", "{\"evento\":\"otra\"}"] { assert leer_suceso(l) is .Nada }
+    assert leer_suceso("{\"evento\":\"dibujando\",\"si\":true}") is .Dibujando(true)
+    for l in ["", "{", "{\"evento\":\"dibujando\"}", "{\"evento\":\"pedir\",\"que\":\"volar\"}", "{\"evento\":\"otra\"}"] { assert leer_suceso(l) is .Nada }
+}
+
+/// Hace de burbuja: al empezar ya se dibuja (con su botón), y luego repite cada orden como evento.
+const ECO: str = "echo '{\"evento\":\"dibujando\",\"si\":true}'; while read -r l; do echo \"$$l\" | sed 's/\"orden\":\"dibujar\"/\"evento\":\"dibujando\"/'; done"
+
+test "dibujar pide lo contrario de lo que cuenta la burbuja" {
+    provide { std.sys.Host } {
+        let orden = std.sys.command("sh")
+        for a in ["-c", ECO] { std.sys.arg(mut orden, a) }
+        let b = Burbuja { hijo: std.sys.spawn_io(orden, std.sys.SpawnOptions.piped())?, resto: std.bytes.Bytes.new() }
+        defer cerrar_burbuja(move b)
+        assert b.oir(5_000) is .Dibujando(true)
+        b.alternar_dibujo()
+        assert b.dibujando
+        assert b.oir(5_000) is .Dibujando(false)
+        assert !b.dibujando
+        b.alternar_dibujo()
+        assert b.oir(5_000) is .Dibujando(true)
+    }
 }
 
 /// Un escritorio apagado.

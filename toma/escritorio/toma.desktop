@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=toma
+Comment=Graba un pedazo de pantalla y comparte el enlace
+Exec=@CASA@/.local/bin/toma
+Icon=camera-video
+Categories=AudioVideo;Recorder;
+Keywords=grabar;pantalla;video;loom;
+StartupNotify=false
+Actions=biblioteca;
+
+[Desktop Action biblioteca]
+Name=Abrir la biblioteca
+Exec=xdg-open https://videos.oliverarubio.com/biblioteca

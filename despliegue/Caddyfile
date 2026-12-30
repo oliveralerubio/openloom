@@ -1,0 +1,35 @@
+# toma. Va al final del Caddyfile del VPS (Caddy 2.10, red del equipo), y Caddyfile.global dentro de su
+# bloque global. Necesita en su entorno:
+#   TOMA_CLAVE_HASH  bcrypt de la contraseña del navegador (caddy hash-password)
+#   TOMA_CLAVE       la misma de /etc/toma/servidor.env
+videos.oliverarubio.com {
+	# Un tramo son 8 MiB.
+	request_body {
+		max_size 9MB
+	}
+
+	route {
+		request_header -X-Toma-Clave
+
+		# Caddy compara la ruta decodificada, sin mayúsculas y con las barras dobles juntas; el servidor, tal cual.
+		# Así, lo raro pide contraseña de más y nunca de menos.
+		@duena {
+			path /biblioteca* /api/*
+			not header Authorization "Bearer *"
+		}
+		handle @duena {
+			basic_auth {
+				oliver {$TOMA_CLAVE_HASH}
+			}
+			request_header -Authorization
+			request_header X-Toma-Clave {$TOMA_CLAVE}
+			reverse_proxy 127.0.0.1:18120
+		}
+		handle {
+			# El navegador manda la contraseña a todo el sitio después de escribirla una vez.
+			@contrasena header Authorization "Basic *"
+			request_header @contrasena -Authorization
+			reverse_proxy 127.0.0.1:18120
+		}
+	}
+}
