@@ -70,7 +70,7 @@ Si `ffmpeg` falla, pasa a `Fallido` y se conserva lo subido.
 | Total en el servidor | 12 GB, y nunca con menos de 8 GB libres en el disco |
 | Caducidad | 30 días, salvo los marcados para conservar |
 | Comentario | 2.000 caracteres, 20 por hora y video |
-| Memoria del servicio | 150 MB |
+| Memoria | 150 MB el servidor, 400 MB contando `ffmpeg` |
 
 Si no cabe, se rechaza al empezar, no a mitad.
 
