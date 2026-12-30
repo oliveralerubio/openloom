@@ -1,0 +1,88 @@
+/// De filas de SQLite a los tipos de `nucleo`, y el texto con el que se busca.
+namespace base
+
+@derive(sql.Row)
+priv struct FilaVideo {
+    id: str
+    titulo: str
+    titulo_propio: bool
+    espacio: str
+    estado: str
+    creado: i64
+    caduca: Option<i64>
+    bytes: u64
+    duracion_ms: u64
+    ancho: u64
+    alto: u64
+    con_clave: bool
+    comentarios_abiertos: bool
+    resumen: str
+    boton_texto: str
+    boton_enlace: str
+    visitas: u64
+}
+
+@derive(sql.Row)
+priv struct FilaFrase { desde_ms: u64, hasta_ms: u64, texto: str }
+
+@derive(sql.Row)
+priv struct FilaCapitulo { desde_ms: u64, titulo: str }
+
+@derive(sql.Row)
+priv struct FilaComentario { n: i64, autor: str, texto: str, segundo: u64, creado: i64 }
+
+@derive(sql.Row)
+priv struct FilaReaccion { emoji: str, segundo: u64, veces: u64 }
+
+@derive(sql.Row, Copy)
+priv struct FilaVisita { creada: i64, segundo: u64 }
+
+priv fn columnas() -> sql.Query {
+    sql.frag("v.id, v.titulo, v.titulo_propio, v.espacio, v.estado, v.creado, v.caduca, v.bytes, v.duracion_ms, v.ancho, v.alto, v.huella IS NOT NULL AS con_clave, v.comentarios_abiertos, v.resumen, v.boton_texto, v.boton_enlace, (SELECT count(*) FROM visita WHERE visita.video = v.id) AS visitas")
+}
+
+priv fn a_video(f: FilaVideo) -> nucleo.Video {
+    nucleo.Video {
+        id: f.id.clone()
+        titulo: f.titulo.clone()
+        titulo_propio: f.titulo_propio
+        espacio: f.espacio.clone()
+        estado: f.estado.clone()
+        creado: f.creado
+        caduca: f.caduca
+        bytes: f.bytes
+        duracion_ms: f.duracion_ms
+        ancho: f.ancho
+        alto: f.alto
+        con_clave: f.con_clave
+        comentarios_abiertos: f.comentarios_abiertos
+        resumen: f.resumen.clone()
+        boton_texto: f.boton_texto.clone()
+        boton_enlace: f.boton_enlace.clone()
+        visitas: f.visitas
+    }
+}
+
+/// Un cambio que no toca ninguna fila es que aquello no existe.
+priv fn una(q: sql.Query) needs { sql.Db } fails { sql.Error } {
+    if q.exec()? == 0 { fail sql.Error.NotFound }
+}
+
+/// Sin mayúsculas ni tildes, y con cualquier blanco como un espacio.
+priv fn liso(s: str) -> str {
+    let salida = ""
+    for c in std.text.lower(s).chars() {
+        let letra = sin_tilde(c)
+        if letra >= 0x300 && letra <= 0x36F { continue }
+        if letra == '\n' || letra == '\t' || letra == '\r' { salida.push(" ") } else { std.text.push_char(mut salida, letra) }
+    }
+    salida
+}
+
+priv fn sin_tilde(c: std.text.Char) -> std.text.Char {
+    let letra = c
+    while std.text.decompose(letra) is .Some(partes) {
+        letra = match partes { .Single(base) => base, .Pair(base, _) => base }
+    }
+    letra
+}

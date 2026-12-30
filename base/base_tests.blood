@@ -1,0 +1,286 @@
+namespace base
+
+priv const A: str = "aaaaaaaaaaaaaaaaaaaaaa"
+priv const B: str = "bbbbbbbbbbbbbbbbbbbbbb"
+priv const HOY: i64 = 1_800_000_000
+
+/// Una base vacía en memoria.
+priv layer Prueba = { std.sys.Host, sql.sqlite.Memory, AlDia }
+
+priv fn nuevo(id: str, titulo: str, espacio: str, ahora: i64) needs { sql.Db } fails { sql.Error } {
+    crear(id, nucleo.Nuevo { titulo: titulo.clone(), espacio: espacio.clone() }, ahora)?
+}
+
+priv fn video(id: str) -> nucleo.Video needs { sql.Db } fails { sql.Error } {
+    leer(id)? ?? fail sql.Error.NotFound
+}
+
+priv fn ids(espacio: Option<str>, buscar: str) -> str needs { sql.Db } fails { sql.Error } {
+    std.text.join([v.id[0..1].clone() for v in listar(Filtro { espacio: espacio.clone(), buscar: buscar.clone() })?], "")
+}
+
+priv fn sin_cambios() -> nucleo.Cambios {
+    nucleo.Cambios { titulo: .None, espacio: .None, conservar: .None, comentarios_abiertos: .None, boton_texto: .None, boton_enlace: .None }
+}
+
+priv fn frase(desde_ms: u64, hasta_ms: u64, texto: str) -> nucleo.Frase {
+    nucleo.Frase { desde_ms, hasta_ms, texto: texto.clone() }
+}
+
+priv fn texto(frases: Vec<nucleo.Frase>, sugerido: str) -> nucleo.Texto {
+    nucleo.Texto {
+        frases: frases.clone()
+        capitulos: [nucleo.Capitulo { desde_ms: 0, titulo: "Inicio" }, nucleo.Capitulo { desde_ms: 12_000, titulo: "Demo" }]
+        resumen: "Un resumen"
+        titulo_sugerido: sugerido.clone()
+    }
+}
+
+priv fn comentario(texto: str, segundo: u64) -> nucleo.ComentarioNuevo {
+    nucleo.ComentarioNuevo { autor: "Ana", texto: texto.clone(), segundo }
+}
+
+priv fn no_existe<T>(r: Result<T, sql.Error>) -> bool { r is .Err(.NotFound) }
+
+test "un video recién creado graba, caduca y no tiene clave" {
+    provide { Prueba } {
+        nuevo(A, "Hola", "personal", HOY)?
+        assert video(A)? == nucleo.Video {
+            id: A, titulo: "Hola", titulo_propio: false, espacio: "personal", estado: "grabando"
+            creado: HOY, caduca: .Some(HOY + nucleo.CADUCA_S), bytes: 0, duracion_ms: 0, ancho: 0, alto: 0
+            con_clave: false, comentarios_abiertos: true, resumen: "", boton_texto: "", boton_enlace: "", visitas: 0
+        }
+        assert leer(B)?.is_none()
+        assert (try nuevo(A, "Otro", "personal", HOY)) is .Err(.UniqueViolation)
+    }
+}
+
+test "lo recibido, el estado y las medidas se guardan" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        nuevo(B, "b", "personal", HOY)?
+        assert bytes_guardados()? == 0
+        recibir(A, 500, HOY)?
+        recibir(A, 900, HOY + 1)?
+        recibir(B, 100, HOY)?
+        assert bytes_guardados()? == 1000
+        poner_estado(A, .Procesando)?
+        assert video(A)?.estado == "procesando"
+        terminar(A, Medidas { bytes: 950, duracion_ms: 61_000, ancho: 1280, alto: 720 })?
+        let v = video(A)?
+        assert v.estado == "listo" && v.bytes == 950 && v.duracion_ms == 61_000 && v.ancho == 1280 && v.alto == 720
+        assert video(B)?.estado == "grabando"
+    }
+}
+
+test "cambiar solo toca lo que viene" {
+    provide { Prueba } {
+        nuevo(A, "Viejo", "personal", HOY)?
+        cambiar(A, nucleo.Cambios { boton_texto: .Some("Ver"), boton_enlace: .Some("https://e.test"), ..sin_cambios() }, HOY)?
+        let v = video(A)?
+        assert v.titulo == "Viejo" && !v.titulo_propio && v.espacio == "personal" && v.comentarios_abiertos
+        assert v.boton_texto == "Ver" && v.boton_enlace == "https://e.test"
+        cambiar(A, nucleo.Cambios { titulo: .Some("Nuevo"), espacio: .Some("taller"), comentarios_abiertos: .Some(false), ..sin_cambios() }, HOY)?
+        let w = video(A)?
+        assert w.titulo == "Nuevo" && w.titulo_propio && w.espacio == "taller" && !w.comentarios_abiertos
+        assert w.boton_texto == "Ver" && w.caduca == v.caduca
+        assert ids(.None, "nuevo")? == "a" && ids(.None, "viejo")? == ""
+    }
+}
+
+test "conservar quita la caducidad y dejar de conservar la vuelve a contar desde ahora" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        cambiar(A, nucleo.Cambios { conservar: .Some(false), ..sin_cambios() }, HOY + 50)?
+        assert video(A)?.caduca == .Some(HOY + nucleo.CADUCA_S)
+        cambiar(A, nucleo.Cambios { conservar: .Some(true), ..sin_cambios() }, HOY + 60)?
+        assert video(A)?.caduca.is_none()
+        assert visible(video(A)?, HOY + 100 * nucleo.CADUCA_S) && caducados(HOY + 100 * nucleo.CADUCA_S)?.is_empty()
+        cambiar(A, nucleo.Cambios { conservar: .Some(false), ..sin_cambios() }, HOY + 70)?
+        assert video(A)?.caduca == .Some(HOY + 70 + nucleo.CADUCA_S)
+    }
+}
+
+test "al llegar la hora deja de ser visible y sale entre los caducados" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        nuevo(B, "b", "personal", HOY + 10)?
+        let hora = HOY + nucleo.CADUCA_S
+        assert visible(video(A)?, hora - 1) && caducados(hora - 1)?.is_empty()
+        assert !visible(video(A)?, hora) && visible(video(B)?, hora)
+        assert caducados(hora)? == [A]
+    }
+}
+
+test "la lista va de nuevo a viejo y filtra por espacio, título y lo dicho" {
+    provide { Prueba } {
+        nuevo(A, "Diseño del LOGOTIPO", "personal", HOY)?
+        nuevo(B, "Reunión", "taller", HOY)?
+        nuevo("cccccccccccccccccccccc", "100%", "taller", HOY - 5)?
+        poner_texto(B, texto([frase(0, 900, "Mira la"), frase(900, 2000, "Facturación de ayer")], ""))?
+        assert ids(.None, "")? == "bac"
+        assert ids(.Some("taller"), "")? == "bc"
+        assert ids(.None, "diseno")? == "a"
+        assert ids(.None, "logotipo DISEÑO")? == "a"
+        assert ids(.None, "FACTURACION")? == "b"
+        assert ids(.None, "la  facturación reunion")? == "b"
+        assert ids(.Some("personal"), "facturacion")? == ""
+        assert ids(.None, "%")? == "c"
+        assert ids(.None, "' OR 1=1 --")? == ""
+    }
+}
+
+test "la huella se guarda aparte y el video solo dice que tiene clave" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        assert leer_huella(A)?.is_none()
+        poner_huella(A, .Some("huella-secreta"))?
+        assert video(A)?.con_clave && leer_huella(A)? == .Some("huella-secreta")
+        assert !std.json.encode(video(A)?).contains("huella-secreta")
+        poner_huella(A, .None)?
+        assert !video(A)?.con_clave && leer_huella(A)?.is_none()
+    }
+}
+
+test "el texto se sustituye entero y no pisa un título propio" {
+    provide { Prueba } {
+        nuevo(A, "Grabación", "personal", HOY)?
+        poner_texto(A, texto([frase(5000, 6000, "dos"), frase(0, 900, "uno")], "Sugerido"))?
+        assert frases(A)? == [frase(0, 900, "uno"), frase(5000, 6000, "dos")]
+        assert [c.titulo.clone() for c in capitulos(A)?] == ["Inicio", "Demo"]
+        assert video(A)?.titulo == "Sugerido" && !video(A)?.titulo_propio && video(A)?.resumen == "Un resumen"
+        assert ids(.None, "sugerido")? == "a"
+        cambiar(A, nucleo.Cambios { titulo: .Some("Mío"), ..sin_cambios() }, HOY)?
+        poner_texto(A, texto([frase(0, 900, "tres")], "Otro"))?
+        assert video(A)?.titulo == "Mío" && frases(A)? == [frase(0, 900, "tres")]
+        assert ids(.None, "uno")? == "" && ids(.None, "tres")? == "a"
+        poner_texto(A, texto([], ""))?
+        assert frases(A)?.is_empty() && video(A)?.titulo == "Mío"
+    }
+}
+
+test "recortar mueve el texto, los comentarios, las reacciones y las visitas de ese video" {
+    provide { Prueba } {
+        for id in [A, B] {
+            nuevo(id, "x", "personal", HOY)?
+            poner_texto(id, texto([frase(0, 9000, "antes"), frase(9500, 11_000, "cruza"), frase(15_000, 16_000, "dentro"), frase(20_000, 21_000, "después")], ""))?
+            for s in [9u64, 10, 11, 20, 21] {
+                let _ = comentar(id, comentario("s$s", s), HOY)?
+                reaccionar(id, nucleo.ReaccionNueva { emoji: "🎉", segundo: s })?
+            }
+            for (sesion, s) in [("corta", 4u64), ("media", 15u64), ("larga", 30u64)] { visitar(id, nucleo.VisitaNueva { sesion: sesion.clone(), segundo: s }, HOY)? }
+        }
+        poner_estado(A, .Procesando)?
+        recortar(A, nucleo.Recorte { desde: 10, hasta: 20 }, Medidas { bytes: 7, duracion_ms: 10_000, ancho: 640, alto: 360 })?
+        assert frases(A)? == [frase(0, 1000, "cruza"), frase(5000, 6000, "dentro")]
+        assert capitulos(A)? == [nucleo.Capitulo { desde_ms: 0, titulo: "Inicio" }, nucleo.Capitulo { desde_ms: 2000, titulo: "Demo" }]
+        assert ["${c.texto}@${c.segundo}" for c in comentarios(A)?] == ["s10@0", "s11@1", "s20@10"]
+        assert [r.segundo for r in reacciones(A)?] == [0, 1, 10]
+        assert [v.segundo for v in visitas(A)?] == [10, 5, 0]
+        assert video(A)?.estado == "listo" && video(A)?.duracion_ms == 10_000 && video(A)?.bytes == 7
+        assert ids(.None, "antes")? == "b"
+        assert frases(B)?.len() == 4 && comentarios(B)?.len() == 5 && [v.segundo for v in visitas(B)?] == [30, 15, 4]
+    }
+}
+
+test "comentarios por segundo, borrar uno y contar los de la última hora" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        nuevo(B, "b", "personal", HOY)?
+        let tarde = comentar(A, comentario("tarde", 30), HOY)?
+        let pronto = comentar(A, comentario("pronto", 5), HOY + 3000)?
+        let _ = comentar(B, comentario("ajeno", 1), HOY + 3000)?
+        assert comentarios(A)? == [
+            nucleo.Comentario { n: pronto, autor: "Ana", texto: "pronto", segundo: 5, creado: HOY + 3000 }
+            nucleo.Comentario { n: tarde, autor: "Ana", texto: "tarde", segundo: 30, creado: HOY }
+        ]
+        assert comentarios_recientes(A, HOY + 3599)? == 2
+        assert comentarios_recientes(A, HOY + 3600)? == 1
+        borrar_comentario(pronto)?
+        assert [c.n for c in comentarios(A)?] == [tarde]
+        assert no_existe(try borrar_comentario(pronto))
+        assert comentar(A, comentario("otro", 1), HOY)? != pronto
+    }
+}
+
+test "las reacciones iguales en el mismo segundo se suman" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        for (emoji, segundo) in [("👍", 8u64), ("🎉", 3u64), ("👍", 3u64), ("👍", 3u64)] { reaccionar(A, nucleo.ReaccionNueva { emoji: emoji.clone(), segundo })? }
+        let quedan = ["${r.emoji}${r.segundo}x${r.veces}" for r in reacciones(A)?]
+        assert quedan.len() == 3 && quedan.contains("🎉3x1") && quedan.contains("👍3x2") && quedan[2] == "👍8x1"
+    }
+}
+
+test "una sesión cuenta una visita y guarda lo más lejos que llegó" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        for (sesion, segundo, hora) in [("s1", 10u64, HOY), ("s2", 4u64, HOY + 5), ("s1", 40u64, HOY + 9), ("s1", 20u64, HOY + 12)] {
+            visitar(A, nucleo.VisitaNueva { sesion: sesion.clone(), segundo }, hora)?
+        }
+        assert visitas(A)? == [nucleo.Visita { creada: HOY + 5, segundo: 4 }, nucleo.Visita { creada: HOY, segundo: 40 }]
+        assert video(A)?.visitas == 2
+    }
+}
+
+test "abandonado es el que graba y lleva un día sin recibir nada" {
+    provide { Prueba } {
+        nuevo(A, "a", "personal", HOY)?
+        nuevo(B, "b", "personal", HOY)?
+        recibir(B, 10, HOY + 100)?
+        let hora = HOY + nucleo.ABANDONO_S
+        assert abandonados(hora - 1)?.is_empty()
+        assert abandonados(hora)? == [A]
+        assert abandonados(hora + 100)? == [A, B]
+        poner_estado(A, .Procesando)?
+        assert abandonados(hora + 100)? == [B]
+    }
+}
+
+test "borrar se lleva todo lo del video y nada de los demás" {
+    provide { Prueba } {
+        for id in [A, B] {
+            nuevo(id, "x", "personal", HOY)?
+            poner_texto(id, texto([frase(0, 1000, "hola")], ""))?
+            let _ = comentar(id, comentario("c", 1), HOY)?
+            reaccionar(id, nucleo.ReaccionNueva { emoji: "👍", segundo: 1 })?
+            visitar(id, nucleo.VisitaNueva { sesion: "s", segundo: 1 }, HOY)?
+        }
+        borrar(A)?
+        assert leer(A)?.is_none()
+        assert frases(A)?.is_empty() && capitulos(A)?.is_empty() && comentarios(A)?.is_empty() && reacciones(A)?.is_empty() && visitas(A)?.is_empty()
+        assert frases(B)?.len() == 1 && capitulos(B)?.len() == 2 && comentarios(B)?.len() == 1 && reacciones(B)?.len() == 1 && visitas(B)?.len() == 1
+    }
+}
+
+test "cambiar algo de un video que no existe falla sin dejar nada" {
+    provide { Prueba } {
+        let m = Medidas { bytes: 1, duracion_ms: 1, ancho: 1, alto: 1 }
+        assert no_existe(try poner_estado(A, .Listo)) && no_existe(try recibir(A, 1, HOY)) && no_existe(try terminar(A, m))
+        assert no_existe(try cambiar(A, sin_cambios(), HOY)) && no_existe(try poner_huella(A, .None)) && no_existe(try borrar(A))
+        assert no_existe(try poner_texto(A, texto([frase(0, 1, "x")], ""))) && frases(A)?.is_empty()
+        assert no_existe(try recortar(A, nucleo.Recorte { desde: 0, hasta: 1 }, m))
+        assert (try comentar(A, comentario("c", 1), HOY)) is .Err(.ForeignKeyViolation)
+    }
+}
+
+test "lo guardado en un archivo sigue ahí al volver a abrirlo" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("toma-base")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let ruta = std.path.join(std.r#test.TempDir.path(dir), "toma.db")
+        let antes = provide { sql.sqlite.Open(ruta, .{}), AlDia } {
+            nuevo(A, "Diseño", "personal", HOY)?
+            poner_texto(A, texto([frase(0, 1000, "año")], ""))?
+            video(A)?
+        }
+        provide { sql.sqlite.Open(ruta, .{}), AlDia } {
+            assert video(A)? == antes
+            assert frases(A)? == [frase(0, 1000, "año")]
+            assert ids(.None, "ano")? == "a"
+            nuevo(B, "b", "personal", HOY)?
+            borrar(A)?
+            assert frases(A)?.is_empty() && ids(.None, "")? == "b"
+        }
+    }
+}

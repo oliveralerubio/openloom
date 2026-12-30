@@ -1,0 +1,72 @@
+/// Tablas de la base y cómo se crean.
+namespace base
+
+priv const VERSION_1: str = "
+CREATE TABLE video(
+  id TEXT PRIMARY KEY,
+  titulo TEXT NOT NULL,
+  titulo_liso TEXT NOT NULL,
+  titulo_propio INTEGER NOT NULL DEFAULT 0,
+  espacio TEXT NOT NULL,
+  estado TEXT NOT NULL,
+  creado INTEGER NOT NULL,
+  caduca INTEGER,
+  ultimo_tramo INTEGER NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  duracion_ms INTEGER NOT NULL DEFAULT 0,
+  ancho INTEGER NOT NULL DEFAULT 0,
+  alto INTEGER NOT NULL DEFAULT 0,
+  huella TEXT,
+  comentarios_abiertos INTEGER NOT NULL DEFAULT 1,
+  resumen TEXT NOT NULL DEFAULT '',
+  boton_texto TEXT NOT NULL DEFAULT '',
+  boton_enlace TEXT NOT NULL DEFAULT '',
+  dicho_liso TEXT NOT NULL DEFAULT '');
+CREATE INDEX video_creado ON video(creado);
+CREATE TABLE frase(
+  n INTEGER PRIMARY KEY,
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  desde_ms INTEGER NOT NULL,
+  hasta_ms INTEGER NOT NULL,
+  texto TEXT NOT NULL);
+CREATE INDEX frase_video ON frase(video, desde_ms);
+CREATE TABLE capitulo(
+  n INTEGER PRIMARY KEY,
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  desde_ms INTEGER NOT NULL,
+  titulo TEXT NOT NULL);
+CREATE INDEX capitulo_video ON capitulo(video, desde_ms);
+CREATE TABLE comentario(
+  n INTEGER PRIMARY KEY AUTOINCREMENT,
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  autor TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  segundo INTEGER NOT NULL,
+  creado INTEGER NOT NULL);
+CREATE INDEX comentario_video ON comentario(video, segundo);
+CREATE TABLE reaccion(
+  n INTEGER PRIMARY KEY,
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL,
+  segundo INTEGER NOT NULL);
+CREATE INDEX reaccion_video ON reaccion(video, segundo);
+CREATE TABLE visita(
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  sesion TEXT NOT NULL,
+  creada INTEGER NOT NULL,
+  segundo INTEGER NOT NULL,
+  PRIMARY KEY(video, sesion));
+"
+
+/// Crea o actualiza las tablas. Una versión publicada no se edita: se añade otra.
+priv fn migrar() -> u64 needs { sql.Db } fails { sql.Error } {
+    sql.migrate([sql.Migration { version: 1, name: "inicio", up: VERSION_1 }])?
+}
+
+/// Pone al día las tablas de la base que tenga debajo:
+/// `provide { sql.sqlite.Open(ruta, .{}), base.AlDia } { … }`.
+pub layer AlDia: sql.Db needs { sql.Db } fails { sql.Error } {
+    let _aplicadas: u64 = migrar()?
+    ..
+}
+
