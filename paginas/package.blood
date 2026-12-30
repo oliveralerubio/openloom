@@ -1,0 +1,6 @@
+/// De datos a HTML. Sin disco, red ni reloj.
+Package {
+    name: "paginas"
+    caps: []
+    deps: [Dep { name: "nucleo", source: .Workspace, caps: [] }, Dep { name: "html", source: .Blood, caps: [] }]
+}

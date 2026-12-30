@@ -1,0 +1,9 @@
+/// Guarda videos, frases, comentarios, reacciones y visitas en SQLite. No conoce HTTP.
+Package {
+    name: "base"
+    deps: [
+        Dep { name: "nucleo", source: .Workspace, caps: [] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}

@@ -1,0 +1,98 @@
+/// Reglas puras: ids, límites, recorte y subtítulos.
+namespace nucleo
+
+pub const TRAMO_MAX: u64 = 8_388_608
+pub const VIDEO_MAX: u64 = 4_294_967_296
+pub const TOTAL_MAX: u64 = 12_884_901_888
+pub const LIBRE_MIN: u64 = 8_589_934_592
+pub const CADUCA_S: i64 = 2_592_000
+pub const ABANDONO_S: i64 = 86_400
+pub const ID_LARGO: u64 = 22
+pub const CLAVE_LARGO: u64 = 10
+
+const LETRAS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+/// Texto al azar de `largo` caracteres hecho con `azar`. Descarta los bytes que harían unas letras
+/// más probables que otras, así que `None` significa que faltan bytes: pide más y repite.
+pub fn al_azar(azar: [u8], largo: u64) -> Option<str> {
+    let s = ""
+    for b in azar {
+        if s.len() == largo { break }
+        if b < 248 {
+            let i = (b % 62).to_u64()
+            s.push(LETRAS[i..i + 1])
+        }
+    }
+    if s.len() == largo { .Some(s) } else { .None }
+}
+
+pub fn es_id(s: str) -> bool { s.len() == ID_LARGO && solo_letras(s) }
+
+priv fn solo_letras(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let vale = (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+        if !vale { return false }
+    }
+    true
+}
+
+/// Las que se ofrecen bajo el video, en este orden.
+pub fn emojis() -> Vec<str> { ["👍", "❤️", "😂", "😮", "👏", "🎉"] }
+
+/// Las frases que quedan al recortar, movidas al nuevo principio.
+pub fn recortar_frases(frases: Vec<Frase>, r: Recorte) -> Vec<Frase> {
+    let desde = r.desde * 1000
+    let hasta = r.hasta * 1000
+    let quedan: Vec<Frase> = []
+    for f in frases {
+        if f.hasta_ms > desde && f.desde_ms < hasta {
+            quedan.push(Frase {
+                desde_ms: std.num.max(f.desde_ms, desde) - desde,
+                hasta_ms: std.num.min(f.hasta_ms, hasta) - desde,
+                texto: f.texto.clone(),
+            })
+        }
+    }
+    quedan
+}
+
+/// Los capítulos que quedan al recortar. El que ya había empezado pasa a empezar en cero.
+pub fn recortar_capitulos(capitulos: Vec<Capitulo>, r: Recorte) -> Vec<Capitulo> {
+    let desde = r.desde * 1000
+    let hasta = r.hasta * 1000
+    let quedan: Vec<Capitulo> = []
+    for c in capitulos {
+        if c.desde_ms >= hasta { continue }
+        if c.desde_ms <= desde { quedan.clear() }
+        let en = if c.desde_ms <= desde { 0 } else { c.desde_ms - desde }
+        quedan.push(Capitulo { desde_ms: en, titulo: c.titulo.clone() })
+    }
+    quedan
+}
+
+pub fn vtt(frases: Vec<Frase>) -> str {
+    let s = "WEBVTT\n"
+    for f in frases {
+        let texto = f.texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", " ")
+        s.push("\n${reloj_vtt(f.desde_ms)} --> ${reloj_vtt(f.hasta_ms)}\n$texto\n")
+    }
+    s
+}
+
+priv fn reloj_vtt(ms: u64) -> str {
+    let s = ms / 1000
+    "${cifras(s / 3600, 2)}:${cifras(s / 60 % 60, 2)}:${cifras(s % 60, 2)}.${cifras(ms % 1000, 3)}"
+}
+
+/// `1:05` o `1:02:09`, para mostrar.
+pub fn reloj(ms: u64) -> str {
+    let s = ms / 1000
+    if s >= 3600 { "${s / 3600}:${cifras(s / 60 % 60, 2)}:${cifras(s % 60, 2)}" } else { "${s / 60}:${cifras(s % 60, 2)}" }
+}
+
+priv fn cifras(n: u64, ancho: u64) -> str {
+    let s = "$n"
+    while s.len() < ancho { s = "0$s" }
+    s
+}

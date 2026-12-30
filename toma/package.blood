@@ -1,0 +1,6 @@
+/// La orden del PC: graba, sube y transcribe.
+Package {
+    name: "toma"
+    entry: "toma.main"
+    deps: [Dep { name: "nucleo", source: .Workspace, caps: [] }]
+}

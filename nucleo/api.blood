@@ -1,0 +1,110 @@
+/// Lo que viaja entre el PC, el servidor y las páginas (spec 02).
+namespace nucleo
+
+/// Dónde está un video (spec 01, «Estados de un video»).
+@derive(Eq, Copy, Show)
+pub enum Estado { Grabando, Procesando, Listo, Fallido }
+
+pub fn Estado.nombre(e: Estado) -> str {
+    match e {
+        .Grabando => "grabando",
+        .Procesando => "procesando",
+        .Listo => "listo",
+        .Fallido => "fallido",
+    }
+}
+
+pub fn Estado.leer(s: str) -> Option<Estado> {
+    match s {
+        "grabando" => .Some(.Grabando),
+        "procesando" => .Some(.Procesando),
+        "listo" => .Some(.Listo),
+        "fallido" => .Some(.Fallido),
+        _ => .None,
+    }
+}
+
+/// Un video como lo ve su dueña. Las horas son segundos desde 1970; las duraciones, milisegundos.
+@derive(std.Json, Eq, Show)
+pub struct Video {
+    pub id: str,
+    pub titulo: str,
+    pub titulo_propio: bool,
+    pub espacio: str,
+    pub estado: str,
+    pub creado: i64,
+    pub caduca: Option<i64>,
+    pub bytes: u64,
+    pub duracion_ms: u64,
+    pub ancho: u64,
+    pub alto: u64,
+    pub con_clave: bool,
+    pub comentarios_abiertos: bool,
+    pub resumen: str,
+    pub boton_texto: str,
+    pub boton_enlace: str,
+    pub visitas: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Frase { pub desde_ms: u64, pub hasta_ms: u64, pub texto: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Capitulo { pub desde_ms: u64, pub titulo: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Comentario { pub n: i64, pub autor: str, pub texto: str, pub segundo: u64, pub creado: i64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Reaccion { pub emoji: str, pub segundo: u64, pub veces: u64 }
+
+/// Hasta dónde llegó una visita.
+@derive(std.Json, Eq, Show)
+pub struct Visita { pub creada: i64, pub segundo: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Nuevo { pub titulo: str, pub espacio: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Creado { pub id: str, pub enlace: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Cierre { pub bytes: u64 }
+
+/// Lo que se puede cambiar de un video; lo ausente queda igual. `conservar: false` vuelve a poner
+/// la caducidad de siempre.
+@derive(std.Json, Eq, Show)
+pub struct Cambios {
+    pub titulo: Option<str>,
+    pub espacio: Option<str>,
+    pub conservar: Option<bool>,
+    pub comentarios_abiertos: Option<bool>,
+    pub boton_texto: Option<str>,
+    pub boton_enlace: Option<str>,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Texto {
+    pub frases: Vec<Frase>,
+    pub capitulos: Vec<Capitulo>,
+    pub resumen: str,
+    pub titulo_sugerido: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Recorte { pub desde: u64, pub hasta: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Clave { pub clave: str }
+
+@derive(std.Json, Eq, Show)
+pub struct ComentarioNuevo { pub autor: str, pub texto: str, pub segundo: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct ReaccionNueva { pub emoji: str, pub segundo: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct VisitaNueva { pub sesion: str, pub segundo: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Fallo { pub error: str }
