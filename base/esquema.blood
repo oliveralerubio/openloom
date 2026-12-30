@@ -69,11 +69,39 @@ CREATE TABLE recorte(
 CREATE INDEX recorte_video ON recorte(video, n);
 "
 
+/// `video.huella` dice también quién entra: `NULL`, cualquiera con el enlace; `invitados`, solo ellos;
+/// lo demás, la huella de la clave. Es una sola columna para que no pueda contradecirse, y un servidor
+/// anterior toma `invitados` por una clave que nadie acierta, así que no abre el video.
+/// `invitado.n` no se repite nunca: volver a invitar a alguien es otra invitación.
+/// `envio` apunta cada mensaje para los límites; `codigo_de` es a quién, si llevaba un código.
+/// `senuelo` recibe la escritura de los códigos fallidos de quien no está invitado.
+priv const VERSION_3: str = "
+CREATE TABLE invitado(
+  n INTEGER PRIMARY KEY AUTOINCREMENT,
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  correo TEXT NOT NULL,
+  codigo TEXT,
+  codigo_vence INTEGER NOT NULL DEFAULT 0,
+  codigo_fallos INTEGER NOT NULL DEFAULT 0,
+  visto INTEGER,
+  segundo INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(video, correo));
+CREATE TABLE envio(
+  n INTEGER PRIMARY KEY,
+  creado INTEGER NOT NULL,
+  codigo_de INTEGER REFERENCES invitado(n) ON DELETE SET NULL);
+CREATE INDEX envio_creado ON envio(creado);
+CREATE INDEX envio_codigo ON envio(codigo_de);
+CREATE TABLE senuelo(fallos INTEGER NOT NULL);
+INSERT INTO senuelo VALUES(0);
+"
+
 /// Crea o actualiza las tablas. Una versión publicada no se edita: se añade otra.
 priv fn migrar() -> u64 needs { sql.Db } fails { sql.Error } {
     sql.migrate([
         sql.Migration { version: 1, name: "inicio", up: VERSION_1 }
         sql.Migration { version: 2, name: "recortes", up: VERSION_2 }
+        sql.Migration { version: 3, name: "invitados", up: VERSION_3 }
     ])?
 }
 

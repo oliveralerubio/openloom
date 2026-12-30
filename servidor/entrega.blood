@@ -96,8 +96,9 @@ pub const TIC_MS: u64 = 200
 priv const REVISAR_CADA: u64 = 300
 
 /// Atiende hasta que llegue una señal de parar.
-pub fn servir(c: Config) needs { http.App, Entregas, Taller, sql.Db, std.sys.Host } fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+pub fn servir(c: Config) needs { http.App, Entregas, Pedidos, Taller, sql.Db, std.sys.Host } fails { std.sys.IoError, http.RouteConflict, sql.Error } {
     std.sys.Fs.make_dir_all(carpeta(c))?
+    preparar_bandeja(c.datos)?
     barrer_restos(c)?
     revisar(c, ahora())?
     let senales = std.sys.Signals.open([.Int, .Term])?
@@ -107,7 +108,7 @@ pub fn servir(c: Config) needs { http.App, Entregas, Taller, sql.Db, std.sys.Hos
     provide { Servidor(c) } { atender_todo(c, oido, senales)? }
 }
 
-priv fn atender_todo(c: Config, oido: std.os.Fd, senales: std.sys.SignalWatcher) needs { http.StreamApp, Entregas, Taller, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+priv fn atender_todo(c: Config, oido: std.os.Fd, senales: std.sys.SignalWatcher) needs { http.StreamApp, Entregas, Pedidos, Taller, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
     let rutas = http.compile_stream_app()?
     let red = http.Config { max_body: nucleo.TRAMO_MAX, idle_ms: PETICION_MS, read_progress_ms: 60_000, write_ms: LECTURA_MS }
     let opciones = http.ServeOptions { config: red, max_conns: 512, tick_ms: .Some(TIC_MS) }
@@ -135,12 +136,14 @@ priv fn atender_todo(c: Config, oido: std.os.Fd, senales: std.sys.SignalWatcher)
 }
 
 /// Un fallo aquí se repite en la vuelta siguiente: no puede tumbar lo que otros están viendo.
-priv fn tic(c: Config, toca_revisar: bool) needs { Taller, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+priv fn tic(c: Config, toca_revisar: bool) needs { Taller, Pedidos, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     try {
+        mandar_codigos(c)?
         girar(c)?
         if toca_revisar { revisar(c, ahora())? }
     } catch {
         std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("falló el disco al preparar o limpiar videos: $kind")
+        std.os.Errno { .. } => std.sys.Stdio.eprintln("falló el azar al hacer un código")
         e => std.sys.Stdio.eprintln("falló la base al preparar o limpiar videos: $e")
     }
 }

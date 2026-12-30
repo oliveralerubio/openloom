@@ -1,0 +1,288 @@
+namespace servidor
+
+priv const ANA: str = "ana@example.com"
+priv const EVA: str = "eva@example.com"
+
+/// Un video listo de solo invitados, con Ana en la lista y sin avisarle.
+priv fn video_de_invitados() -> str needs { Todo } fails { std.json.Bad, sql.Error, std.sys.IoError } {
+    preparar_bandeja("/datos")?
+    let id = video_listo()?
+    assert pc(.Patch, "/api/videos/$id", "{\"solo_invitados\":true}").status == 204
+    assert invitar_a(id, ANA, false).status == 200
+    id
+}
+
+priv fn invitar_a(id: str, correo: str, avisar: bool) -> http.Response needs { http.App } {
+    pc(.Post, "/api/videos/$id/invitados", std.json.encode(nucleo.Invitacion { correos: [correo.clone()], avisar }))
+}
+
+/// Los mensajes de la bandeja, y la deja vacía.
+priv fn mensajes() -> Vec<nucleo.Mensaje> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let hay: Vec<nucleo.Mensaje> = []
+    for f in std.sys.Fs.list(nuevos("/datos"))? {
+        hay.push(std.json.decode<nucleo.Mensaje>(std.sys.Fs.read_text("${nuevos("/datos")}/${f.name}")?)?)
+        std.sys.Fs.remove("${nuevos("/datos")}/${f.name}")?
+    }
+    hay
+}
+
+priv fn pedir_uno(id: str, correo: str) -> Option<str> needs { Todo, Pedidos, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, sql.Error, std.os.Errno } {
+    let r = http.call(.Post, "/$id/codigo", "", std.json.encode(nucleo.PideCodigo { correo: correo.clone() }))
+    assert r.status == 204 && r.header("set-cookie").is_none()
+    mandar_codigos(config())?
+    let hay = mensajes()?
+    assert hay.len() <= 1
+    if hay.is_empty() { .None } else { .Some(hay[0].asunto[0..6].clone()) }
+}
+
+priv fn dar(id: str, correo: str, codigo: str) -> http.Response needs { http.App } {
+    http.call(.Post, "/$id/entrar", "", std.json.encode(nucleo.Entrada { correo: correo.clone(), codigo: codigo.clone() }))
+}
+
+priv fn galleta(r: http.Response) -> str { "Cookie: ${(r.header("set-cookie") ?? "").split(";")[0]}" }
+
+priv fn pase_de(id: str, correo: str) -> str needs { Todo, Pedidos, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, sql.Error, std.os.Errno } {
+    let r = dar(id, correo, pedir_uno(id, correo)? ?? "")
+    assert r.status == 204 && (r.header("set-cookie") ?? "").contains("Path=/$id;")
+    galleta(r)
+}
+
+/// Recorre todo lo público de ese video, también con `HEAD`.
+priv fn cerrado_con(id: str, cabecera: str) -> bool needs { http.App } {
+    for f in tabla() {
+        if es_de_duena(f.1.ruta) || !f.0.contains("{id}") || f.1.ruta is .PedirCodigo { continue }
+        let ruta = concreta(f.0, id)
+        let r = if f.1.ruta is .Entrar { http.call(.Post, ruta, cabecera, "{\"correo\":\"$ANA\",\"codigo\":\"000000\"}") } else { http.call(f.1.metodo, ruta, cabecera) }
+        if f.1.ruta is .Pagina | .Insertar {
+            let p = dicho(r)
+            if !p.contains("solo para invitados") || p.contains("Reunión") || p.contains("miniatura") || p.contains("example.com/") { return false }
+        } else {
+            if r.status != (if f.1.ruta is .Entrar { 403u16 } else { 401 }) || dicho(r).contains("listo") { return false }
+        }
+        if f.1.metodo is .Get && !(f.1.ruta is .Pagina | .Insertar) && http.call(.Head, ruta, cabecera).status != 401 { return false }
+        if r.header("set-cookie").is_some() { return false }
+    }
+    http.call(.Get, "/$id/video?descargar=1", cabecera).status == 401
+}
+
+priv fn abierto_con(id: str, cabecera: str) -> bool needs { http.App } {
+    for f in tabla() {
+        if es_de_duena(f.1.ruta) || !f.0.contains("{id}") { continue }
+        let r = http.call(f.1.metodo, concreta(f.0, id), cabecera)
+        if !pasa(r) || dicho(r).contains("Este video es solo para invitados") { return false }
+    }
+    dicho(http.call(.Get, "/$id", cabecera)).contains("Reunión")
+}
+
+test "un video de invitados solo se abre con el pase de una invitación viva" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        let otro = video_de_invitados()?
+        for mala in ["", DUENA, CADDY, "Cookie: openloom=", "Cookie: openloom=0.99999999999.aa", "Cookie: openloom=1.2", pase_de(otro, ANA)?] { assert cerrado_con(id, mala) }
+        assert pedir_uno(id, EVA)?.is_none()
+        assert dar(id, EVA, "000000").status == 403
+
+        let ana = pase_de(id, ANA)?
+        assert abierto_con(id, ana) && cerrado_con(otro, ana)
+        assert abierto_con(id, "$ana; otra=1")
+        for toque in [("=1.", "=2."), ("=1.", "=0."), ("=1.", "=01."), ("=1.2", "=1.9")] {
+            let falsa = ana.replace("openloom${toque.0}", "openloom${toque.1}")
+            assert falsa == ana || cerrado_con(id, falsa)
+        }
+
+        assert pc(.Delete, "/api/videos/$otro/invitados/1").status == 404
+        assert abierto_con(id, ana)
+        assert pc(.Delete, "/api/videos/$id/invitados/1").status == 204
+        assert cerrado_con(id, ana)
+        assert invitar_a(id, ANA, false).status == 200
+        assert cerrado_con(id, ana)
+        let nueva = pase_de(id, ANA)?
+        assert abierto_con(id, nueva)
+        std.sys.Clock.Test.advance(std.time.seconds(PASE_S - 1))
+        assert pc(.Patch, "/api/videos/$id", "{\"conservar\":true}").status == 204
+        assert abierto_con(id, nueva)
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert cerrado_con(id, nueva)
+    }
+}
+
+test "pasar de una clase de acceso a otra no deja entrar con lo de antes" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        let ana = pase_de(id, ANA)?
+        let clave = poner_una_clave(id)?
+        let con_clave = cookie_de(id, clave)
+        assert http.call(.Get, "/$id/video", ana).status == 401
+        assert http.call(.Post, "/$id/codigo", "", "{\"correo\":\"$ANA\"}").status == 401
+        assert pc(.Patch, "/api/videos/$id", "{\"solo_invitados\":true}").status == 204
+        assert cerrado_con(id, con_clave)
+        assert http.call(.Post, "/$id/clave", "", "{\"clave\":\"$clave\"}").status == 401
+        assert pc(.Delete, "/api/videos/$id/clave").status == 204
+        assert cerrado_con(id, "")
+        assert pc(.Patch, "/api/videos/$id", "{\"solo_invitados\":false}").status == 204
+        assert http.call(.Get, "/$id/video").status == 200
+    }
+}
+
+test "la dueña entra desde su biblioteca y no cuenta como invitada" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        for ruta in ["/biblioteca", "/biblioteca/$id"] {
+            let pase = galleta(pc(.Get, ruta))
+            assert abierto_con(id, pase)
+            assert http.call(.Post, "/$id/visita", pase, "{\"sesion\":\"d\",\"segundo\":9}").status == 204
+        }
+        assert base.invitados(id)?[0].visto.is_none()
+        assert dicho(pc(.Get, "/biblioteca")).contains("Solo invitados")
+        let lista = dicho(pc(.Get, "/api/videos"))
+        assert lista.contains("\"acceso\":\"invitados\"") && lista.contains("\"con_clave\":true") && !lista.contains(ANA)
+    }
+}
+
+test "de cada invitado se sabe cuándo entró y hasta dónde vio" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        assert dicho(pc(.Get, "/biblioteca/$id")).contains("Todavía no ha entrado")
+        let ana = pase_de(id, ANA)?
+        for segundo in [12u64, 5] { assert http.call(.Post, "/$id/visita", ana, "{\"sesion\":\"a\",\"segundo\":$segundo}").status == 204 }
+        assert dicho(pc(.Get, "/biblioteca/$id")).contains("Lo vio hasta 0:12")
+        std.sys.Clock.Test.advance(std.time.seconds(100))
+        let antes = base.invitados(id)?[0].visto
+        assert http.call(.Head, "/$id", ana).status == 200 && base.invitados(id)?[0].visto == antes
+        assert http.call(.Get, "/$id", ana).status == 200 && base.invitados(id)?[0].visto != antes
+        assert !dicho(http.call(.Get, "/$id", ana)).contains(ANA)
+    }
+}
+
+test "pedir un código contesta igual y hace lo mismo para cualquiera" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        let invitada = http.call(.Post, "/$id/codigo", "", "{\"correo\":\" ANA@Example.com \"}")
+        for correo in [EVA, "no es un correo", "", "ana@example.com\\r\\nBcc: eva@example.com", "$ANA,$EVA"] {
+            let r = http.call(.Post, "/$id/codigo", "", "{\"correo\":\"$correo\"}")
+            assert r.status == 204 && r.status == invitada.status && r.headers == invitada.headers
+        }
+        assert mensajes()?.is_empty()
+        mandar_codigos(config())?
+        let hay = mensajes()?
+        assert hay.len() == 1 && hay[0].para == ANA
+        assert !std.json.encode(hay[0]).contains("Reunión") && !std.json.encode(hay[0]).contains(id)
+        assert hay[0].texto.starts_with(hay[0].asunto[0..6]) && hay[0].texto.contains("Si no lo pediste, ignora este mensaje")
+        let mala = dar(id, ANA, "0")
+        for r in [dar(id, EVA, "0"), dar(id, "no es un correo", "0"), dar(id, EVA, hay[0].asunto[0..6])] {
+            assert r.status == 403 && r.headers == mala.headers && dicho(r) == dicho(mala)
+        }
+        assert dar(id, "Ana@example.com", " ${hay[0].asunto[0..3]} ${hay[0].asunto[3..6]}").status == 204
+        assert dar(id, ANA, hay[0].asunto[0..6]).status == 403
+    }
+}
+
+test "un extraño que insiste no le quita a la invitada su último código" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        let codigo = ""
+        for _ in 0..nucleo.CODIGOS_HORA { codigo = pedir_uno(id, ANA)? ?? "" }
+        for _ in 0..50 { assert pedir_uno(id, ANA)?.is_none() }
+        for _ in 0..50 { assert dar(id, EVA, "000000").status == 403 }
+        assert dar(id, ANA, codigo).status == 204
+        std.sys.Clock.Test.advance(std.time.seconds(3600))
+        assert pedir_uno(id, ANA)?.is_some()
+    }
+}
+
+test "invitar valida cada correo y avisa solo a los nuevos" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_de_invitados()?
+        for malo in ["ana", "ana@example.com,eva@example.com", "Ana <ana@example.com>", "eva@example.com\r\nBcc: x@example.com", "\"a\"@example.com", ""] {
+            assert invitar_a(id, malo, true).status == 422
+        }
+        assert pc(.Post, "/api/videos/$id/invitados", "{\"correos\":[],\"avisar\":true}").status == 422
+        assert pc(.Post, "/api/videos/$id/invitados", "{\"correos\":[\"$EVA\",\"mal\"],\"avisar\":true}").status == 422
+        assert base.invitados(id)?.len() == 1 && mensajes()?.is_empty()
+
+        assert pc(.Patch, "/api/videos/$id", "{\"titulo\":\"Uno\\r\\nBcc: x@example.com <b>\"}").status == 204
+        assert dicho(invitar_a(id, " EVA@example.com", true)) == "{\"nuevos\":1,\"avisados\":1,\"sin_aviso\":\"\"}"
+        assert dicho(invitar_a(id, EVA, true)) == "{\"nuevos\":0,\"avisados\":0,\"sin_aviso\":\"\"}"
+        let m = mensajes()?
+        assert m.len() == 1 && m[0].para == EVA && m[0].asunto == "Ana te invitó a ver «Uno  Bcc: x@example.com <b>»"
+        assert m[0].texto.contains("https://videos.example.com/$id") && m[0].html.contains("&lt;b&gt;") && !m[0].html.contains("<b>")
+        let eva = base.invitados(id)?[1].n
+        assert pc(.Post, "/api/videos/$id/invitados/$eva/aviso").status == 204 && mensajes()?.len() == 1
+        assert pc(.Post, "/api/videos/$id/invitados/99/aviso").status == 404
+        for _ in 2..nucleo.AVISOS_DIA { assert pc(.Post, "/api/videos/$id/invitados/$eva/aviso").status == 204 }
+        assert pc(.Post, "/api/videos/$id/invitados/$eva/aviso").status == 503
+        assert dicho(invitar_a(id, "luz@example.com", true)).contains("no caben más avisos")
+        assert base.invitados(id)?.len() == 3
+        let _ = mensajes()?
+        assert pedir_uno(id, "luz@example.com")?.is_some()
+    }
+}
+
+test "sin correo configurado la lista se hace y la dueña sabe que falta" {
+    let c = Config { correo: false, ..config() }
+    provide { Prueba, App.OpenLoom(c) } {
+        let id = video_de_invitados()?
+        assert dicho(invitar_a(id, EVA, true)).contains("Falta configurar el correo")
+        assert dicho(pc(.Get, "/biblioteca/$id")).contains("Falta configurar el correo")
+        assert http.call(.Post, "/$id/codigo", "", "{\"correo\":\"$ANA\"}").status == 204
+        mandar_codigos(c)?
+        assert mensajes()?.is_empty() && base.invitados(id)?.len() == 2
+        assert abierto_con(id, galleta(pc(.Get, "/biblioteca/$id")))
+    }
+}
+
+/// Contesta lo que diga el asunto y apunta a quién se intentó mandar.
+priv service Cartero { fn vistos() -> Vec<str> }
+
+priv layer Cartero.Falso: Correo, Cartero {
+    let lista: Shared<Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn enviar(m: nucleo.Mensaje) -> Resultado {
+        std.sync.Shared.with_mutex(lista) { mut l => l.push(m.para.clone()) }
+        segun(std.num.parse_u64(m.asunto) ?? 0)
+    }
+    fn vistos() -> Vec<str> { std.sync.Shared.with_mutex(lista) { mut l => std.mem.take(mut l) } }
+}
+
+priv fn dejar_mensaje(nombre: str, estado: u64, vence: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("${nuevos("/datos")}/$nombre.json", std.json.encode(nucleo.Mensaje { id: nombre.clone(), para: nombre.clone(), asunto: "$estado", texto: "", html: "", vence }))?
+}
+
+priv fn en_espera() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert std.sys.Fs.list(nuevos("/datos"))?.is_empty()
+    std.sys.Fs.list(espera("/datos"))?.len()
+}
+
+test "el reparto borra lo enviado, reintenta lo pasajero y tira lo que ya no sirve" {
+    provide { Prueba, Cartero.Falso } {
+        preparar_bandeja("/datos")?
+        let vence = ahora() + 900
+        for caso in [("2-bien", 200u64), ("1-codigo", 200), ("3-limite", 429), ("4-averia", 500), ("5-clave", 401), ("6-malo", 422)] { dejar_mensaje(caso.0, caso.1, vence)? }
+        dejar_mensaje("0-tarde", 200, ahora())?
+        std.sys.write_text("${nuevos("/datos")}/7-roto.json", "{")?
+        vaciar("/datos")?
+        assert Cartero.vistos() == ["1-codigo", "2-bien", "3-limite", "4-averia", "5-clave", "6-malo"]
+        assert en_espera()? == 3
+        vaciar("/datos")?
+        assert Cartero.vistos() == ["3-limite", "4-averia", "5-clave"]
+        std.sys.Clock.Test.advance(std.time.seconds(900))
+        vaciar("/datos")?
+        assert Cartero.vistos().is_empty() && en_espera()? == 0
+    }
+}
+
+test "sin red se deja de intentar, pero la carpeta que mira systemd queda vacía" {
+    provide { Prueba, Cartero.Falso } {
+        preparar_bandeja("/datos")?
+        for n in ["1-a", "2-b"] { dejar_mensaje(n, 0, ahora() + 900)? }
+        vaciar("/datos")?
+        assert Cartero.vistos() == ["1-a"] && en_espera()? == 2
+    }
+}
+
+test "la clave y el mensaje no se salen de sus comillas" {
+    let c = ConfigCorreo { datos: "/datos", de: "OpenLoom <v@example.com>", clave: "re_x", url: "https://api.resend.com" }
+    let s = orden_curl(c, nucleo.Mensaje { id: "abc", para: ANA, asunto: "a\"\nurl = \"https://malo.example", texto: "\\", html: "<p>", vence: 0 })
+    assert s.lines().len() == 12
+    assert s.contains("url = \"https://api.resend.com/emails\"\n") && s.contains("Idempotency-Key: abc\"")
+    assert s.contains("header = \"Authorization: Bearer re_x\"\n") && s.contains("\\\"to\\\":[\\\"ana@example.com\\\"]")
+}

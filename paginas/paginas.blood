@@ -94,6 +94,7 @@ priv fn icono(nombre: str) -> html.Html {
         "flotante" => "M21 11V5H3v14h7M13 14h8v5h-8z",
         "entera" => "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
         "candado" => "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3",
+        "gente" => "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3.500 19c0-3 2.500-5 5.500-5s5.500 2 5.500 5M16 5.500a3 3 0 0 1 0 5M17.500 14.500c1.900.7 3 2.400 3 4.500",
         _ => "M4 9V5h4M20 15v4h-4M12 12h.01",
     }
     html.Html.raw_trusted("<svg class=\"icono\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"$d\"/></svg>")

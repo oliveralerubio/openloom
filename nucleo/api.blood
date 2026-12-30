@@ -24,6 +24,11 @@ pub fn Estado.leer(s: str) -> Option<Estado> {
     }
 }
 
+/// Quién puede ver un video (spec 05). Uno solo a la vez.
+@derive(std.Json, Eq, Copy, Show, Default)
+@std.Json(rename_all: "lowercase")
+pub enum Acceso { @std.Default(default) Enlace, Clave, Invitados }
+
 /// Un video como lo ve su dueña. Las horas son segundos desde 1970; las duraciones, milisegundos.
 @derive(std.Json, Eq, Show)
 pub struct Video {
@@ -38,7 +43,8 @@ pub struct Video {
     pub duracion_ms: u64,
     pub ancho: u64,
     pub alto: u64,
-    pub con_clave: bool,
+    /// Un servidor anterior no lo manda.
+    @std.Json(default) pub acceso: Acceso,
     pub comentarios_abiertos: bool,
     pub resumen: str,
     pub boton_texto: str,
@@ -81,6 +87,8 @@ pub struct Cambios {
     pub comentarios_abiertos: Option<bool>,
     pub boton_texto: Option<str>,
     pub boton_enlace: Option<str>,
+    /// `false` lo devuelve a enlace si era de invitados; uno con clave la conserva.
+    pub solo_invitados: Option<bool>,
 }
 
 @derive(std.Json, Eq, Show)
@@ -105,6 +113,35 @@ pub struct ReaccionNueva { pub emoji: str, pub segundo: u64 }
 
 @derive(std.Json, Eq, Show)
 pub struct VisitaNueva { pub sesion: str, pub segundo: u64 }
+
+/// `visto` es cuándo entró por última vez y `segundo`, hasta dónde llegó.
+@derive(std.Json, Eq, Show)
+pub struct Invitado { pub n: i64, pub correo: str, pub visto: Option<i64>, pub segundo: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Invitacion { pub correos: Vec<str>, pub avisar: bool }
+
+/// `sin_aviso` vacío es que todos los avisos salieron; si no, dice por qué faltó alguno.
+@derive(std.Json, Eq, Show)
+pub struct Invitacion.Hecha { pub nuevos: u64, pub avisados: u64, pub sin_aviso: str }
+
+@derive(std.Json, Eq, Show)
+pub struct PideCodigo { pub correo: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Entrada { pub correo: str, pub codigo: str }
+
+/// Un correo por mandar, como espera en la bandeja. `id` evita que un reintento lo mande dos veces.
+@derive(std.Json, Eq, Show)
+pub struct Mensaje {
+    pub id: str,
+    pub para: str,
+    pub asunto: str,
+    pub texto: str,
+    pub html: str,
+    /// Pasada esta hora ya no se manda.
+    pub vence: i64,
+}
 
 @derive(std.Json, Eq, Show)
 pub struct Fallo { pub error: str }

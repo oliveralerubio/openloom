@@ -1,0 +1,9 @@
+[Unit]
+Description=openloom: hay mensajes en la bandeja
+
+[Path]
+# El programa vacía esta carpeta antes de nada: lo que espera otro intento está en otra y lo mira el timer.
+DirectoryNotEmpty=/var/lib/openloom/correo/nuevos
+
+[Install]
+WantedBy=multi-user.target

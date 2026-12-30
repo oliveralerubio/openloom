@@ -42,4 +42,6 @@ Las páginas de la biblioteca dan la cookie de los videos con clave, para que la
 
 `titulo_sugerido` solo se aplica si nadie cambió el título.
 
+Las rutas de los videos de solo invitados están en el spec 05.
+
 Los errores son `{error}` con una frase en español que se puede mostrar tal cual.

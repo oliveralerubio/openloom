@@ -1,0 +1,61 @@
+[Unit]
+Description=openloom: repartir la bandeja del correo
+Wants=network-online.target
+After=network-online.target
+# Con las dos carpetas vacías ni arranca.
+ConditionDirectoryNotEmpty=|/var/lib/openloom/correo/nuevos
+ConditionDirectoryNotEmpty=|/var/lib/openloom/correo/espera
+# Varios mensajes seguidos son varios arranques seguidos.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Otro usuario: siendo el mismo, la web podría leer la clave en /proc. El grupo le deja usar la bandeja.
+User=openloom-correo
+Group=openloom
+Environment=OPENLOOM_DATOS=/var/lib/openloom
+# OPENLOOM_RESEND_CLAVE y OPENLOOM_CORREO_DE. Con «-», si falta, el programa vacía la carpeta y lo dice.
+EnvironmentFile=-/etc/openloom/correo.env
+ExecStart=/usr/local/lib/openloom/actual/openloom-servidor correo
+# De los datos solo ve la bandeja.
+TemporaryFileSystem=/var/lib/openloom:ro
+BindPaths=/var/lib/openloom/correo
+ReadWritePaths=/var/lib/openloom/correo
+UMask=0007
+TimeoutStartSec=15min
+# «notice» deja sus avisos y quita los de systemd cada minuto que no hay nada.
+SyslogLevel=notice
+LogLevelMax=notice
+
+CPUWeight=20
+IOWeight=20
+MemoryMax=100M
+TasksMax=32
+LimitCORE=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+# Sale a internet, pero no puede escuchar en ningún puerto.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SocketBindDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM

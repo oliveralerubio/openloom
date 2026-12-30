@@ -7,6 +7,10 @@ pub struct Config {
     /// Sin barra final.
     pub origen: str
     pub puerto: u16
+    /// Hay quien reparta los mensajes de la bandeja. Este programa nunca ve la clave del correo.
+    pub correo: bool = false
+    /// Quien invita, para los mensajes. Puede faltar.
+    pub nombre: str = ""
 }
 
 /// El texto nunca lleva la clave.
@@ -22,7 +26,9 @@ pub fn Config.leer() -> Config needs { std.sys.Env } fails { MalaConfig } {
     if !es_web(origen) || origen.ends_with("/") { fail MalaConfig { causa: "OPENLOOM_ORIGEN debe ser como https://videos.example.com, sin barra final" } }
     let puerto = std.num.parse_u64(std.sys.Env.var("OPENLOOM_PUERTO") ?? "") ?? 0
     if puerto == 0 || puerto > 65535 { fail MalaConfig { causa: "OPENLOOM_PUERTO debe ser un puerto" } }
-    Config { clave, datos, origen, puerto: puerto.to_u16() }
+    let correo = (std.sys.Env.var("OPENLOOM_CORREO") ?? "") == "1"
+    let nombre = nucleo.una_linea(std.sys.Env.var("OPENLOOM_NOMBRE") ?? "")
+    Config { clave, datos, origen, puerto: puerto.to_u16(), correo, nombre }
 }
 
 priv fn es_web(enlace: str) -> bool {

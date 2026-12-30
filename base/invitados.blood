@@ -1,0 +1,87 @@
+/// Los invitados de un video, sus códigos y la cuenta de lo que se envía (spec 05).
+namespace base
+
+/// Pasa de `nucleo.INVITADOS_MAX`; no se añadió a nadie.
+@derive(Copy)
+pub struct NoCaben {}
+
+/// Añade los que falten y devuelve solo esos. Los correos llegan ya limpios.
+pub fn invitar(id: str, correos: Vec<str>) -> Vec<nucleo.Invitado> needs { sql.Db } fails { sql.Error, NoCaben } {
+    sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { anadir(id, correos)? } }?
+}
+
+priv fn anadir(id: str, correos: Vec<str>) -> Vec<nucleo.Invitado> needs { sql.Db } fails { sql.Error, NoCaben } {
+    let nuevos: Vec<nucleo.Invitado> = []
+    for correo in correos {
+        let n = sql"INSERT INTO invitado(video, correo) VALUES($id, $correo) ON CONFLICT(video, correo) DO NOTHING RETURNING n".scalar_opt<i64>()?
+        if n is .Some(suyo) { nuevos.push(nucleo.Invitado { n: suyo, correo: correo.clone(), visto: .None, segundo: 0 }) }
+    }
+    if sql"SELECT count(*) FROM invitado WHERE video = $id".scalar<u64>()? > nucleo.INVITADOS_MAX { fail NoCaben {} }
+    nuevos
+}
+
+pub fn invitados(id: str) -> Vec<nucleo.Invitado> needs { sql.Db } fails { sql.Error } {
+    let filas = sql"SELECT n, correo, visto, segundo FROM invitado WHERE video = $id ORDER BY n".query_as<FilaInvitado>()?
+    [nucleo.Invitado { n: f.n, correo: f.correo.clone(), visto: f.visto, segundo: f.segundo } for f in filas]
+}
+
+pub fn quitar_invitado(id: str, n: i64) needs { sql.Db } fails { sql.Error } {
+    una(sql"DELETE FROM invitado WHERE n = $n AND video = $id")?
+}
+
+/// Apunta que esa invitación está viendo el video. `false` si ya no existe.
+pub fn ver_invitado(id: str, n: i64, segundo: u64, ahora: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE invitado SET visto = $ahora, segundo = max(segundo, $segundo) WHERE n = $n AND video = $id".exec()? > 0
+}
+
+pub fn es_invitado(id: str, n: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM invitado WHERE n = $n AND video = $id".scalar<u64>()? > 0
+}
+
+/// Reserva sitio para un aviso. `false`: hoy ya no caben más.
+pub fn apuntar_aviso(ahora: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { apuntar(.None, nucleo.AVISOS_DIA, ahora)? } }?
+}
+
+priv fn apuntar(codigo_de: Option<i64>, maximo: u64, ahora: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM envio WHERE creado <= ${ahora - 86_400}".exec()?
+    if sql"SELECT count(*) FROM envio".scalar<u64>()? >= maximo { return false }
+    let _ = sql"INSERT INTO envio(creado, codigo_de) VALUES($ahora, $codigo_de)".exec()?
+    true
+}
+
+/// Cambia el código de esa persona por el de `huella`. `false`, sin tocar el que tuviera, si no está
+/// invitada o ya no caben más mensajes.
+pub fn poner_codigo(id: str, correo: str, huella: str, ahora: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { cambiar_codigo(id, correo, huella, ahora)? } }?
+}
+
+priv fn cambiar_codigo(id: str, correo: str, huella: str, ahora: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(n) = sql"SELECT n FROM invitado WHERE video = $id AND correo = $correo".scalar_opt<i64>()? else { return false }
+    if sql"SELECT count(*) FROM envio WHERE codigo_de = $n AND creado > ${ahora - 3600}".scalar<u64>()? >= nucleo.CODIGOS_HORA { return false }
+    if !apuntar(.Some(n), nucleo.ENVIOS_DIA, ahora)? { return false }
+    una(sql"UPDATE invitado SET codigo = $huella, codigo_vence = ${ahora + nucleo.CODIGO_S}, codigo_fallos = 0 WHERE n = $n")?
+    true
+}
+
+/// Gasta el código si es el bueno y devuelve la invitación. Un fallo hace el mismo trabajo esté o no
+/// invitado ese correo.
+pub fn gastar_codigo(id: str, correo: str, huella: str, ahora: i64) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { gastar(id, correo, huella, ahora)? } }?
+}
+
+priv fn gastar(id: str, correo: str, huella: str, ahora: i64) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    let vivo = sql"SELECT n, codigo FROM invitado WHERE video = $id AND correo = $correo AND codigo IS NOT NULL
+        AND codigo_vence > $ahora AND codigo_fallos < ${nucleo.CODIGO_FALLOS}".query_opt<FilaCodigo>()?
+    let bien = std.crypto.ct_eq(huella, match vivo { .Some(v) => v.codigo.clone(), .None => "0".repeat(huella.len()) })
+    let .Some(v) = vivo else {
+        una(sql"UPDATE senuelo SET fallos = (fallos + 1) % 1000")?
+        return .None
+    }
+    if !bien {
+        una(sql"UPDATE invitado SET codigo_fallos = codigo_fallos + 1 WHERE n = ${v.n}")?
+        return .None
+    }
+    una(sql"UPDATE invitado SET codigo = NULL, visto = $ahora WHERE n = ${v.n}")?
+    .Some(v.n)
+}

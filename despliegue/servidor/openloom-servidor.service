@@ -10,13 +10,14 @@ User=openloom
 Group=openloom
 Environment=OPENLOOM_PUERTO=18120
 Environment=OPENLOOM_DATOS=/var/lib/openloom
-# OPENLOOM_CLAVE y OPENLOOM_ORIGEN. Lo escribe una persona una vez; instalar nunca la toca.
+# OPENLOOM_CLAVE, OPENLOOM_ORIGEN y, si se quiere, OPENLOOM_NOMBRE. Lo escribe una persona una vez; instalar nunca la toca.
 EnvironmentFile=/etc/openloom/servidor.env
 ExecStart=/usr/local/lib/openloom/actual/openloom-servidor
 WorkingDirectory=/var/lib/openloom
 StateDirectory=openloom
 StateDirectoryMode=0700
-UMask=0077
+# La carpeta de arriba es solo suya. Dentro, el grupo deja que openloom-correo use su bandeja.
+UMask=0007
 Restart=always
 RestartSec=2
 TimeoutStopSec=20

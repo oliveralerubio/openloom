@@ -14,7 +14,7 @@ priv struct FilaVideo {
     duracion_ms: u64
     ancho: u64
     alto: u64
-    con_clave: bool
+    acceso: str
     comentarios_abiertos: bool
     resumen: str
     boton_texto: str
@@ -41,7 +41,7 @@ priv struct FilaReaccion { emoji: str, segundo: u64, veces: u64 }
 priv struct FilaVisita { creada: i64, segundo: u64 }
 
 priv fn columnas() -> sql.Query {
-    sql.frag("v.id, v.titulo, v.titulo_propio, v.espacio, v.estado, v.creado, v.caduca, v.bytes, v.duracion_ms, v.ancho, v.alto, v.huella IS NOT NULL AS con_clave, v.comentarios_abiertos, v.resumen, v.boton_texto, v.boton_enlace, (SELECT count(*) FROM visita WHERE visita.video = v.id) AS visitas")
+    sql.frag("v.id, v.titulo, v.titulo_propio, v.espacio, v.estado, v.creado, v.caduca, v.bytes, v.duracion_ms, v.ancho, v.alto, CASE WHEN v.huella IS NULL THEN 'enlace' WHEN v.huella = 'invitados' THEN 'invitados' ELSE 'clave' END AS acceso, v.comentarios_abiertos, v.resumen, v.boton_texto, v.boton_enlace, (SELECT count(*) FROM visita WHERE visita.video = v.id) AS visitas")
 }
 
 priv fn a_video(f: FilaVideo) -> nucleo.Video {
@@ -57,7 +57,7 @@ priv fn a_video(f: FilaVideo) -> nucleo.Video {
         duracion_ms: f.duracion_ms
         ancho: f.ancho
         alto: f.alto
-        con_clave: f.con_clave
+        acceso: match f.acceso { "enlace" => .Enlace, "clave" => .Clave, _ => .Invitados }
         comentarios_abiertos: f.comentarios_abiertos
         resumen: f.resumen.clone()
         boton_texto: f.boton_texto.clone()
@@ -65,6 +65,12 @@ priv fn a_video(f: FilaVideo) -> nucleo.Video {
         visitas: f.visitas
     }
 }
+
+@derive(sql.Row)
+priv struct FilaInvitado { n: i64, correo: str, visto: Option<i64>, segundo: u64 }
+
+@derive(sql.Row)
+priv struct FilaCodigo { n: i64, codigo: str }
 
 /// Un cambio que no toca ninguna fila es que aquello no existe.
 priv fn una(q: sql.Query) needs { sql.Db } fails { sql.Error } {

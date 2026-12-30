@@ -1,0 +1,71 @@
+namespace paginas
+
+priv const INVITADOS_JS: str = r##"
+import { $, $$, avisar, pedir } from "./comun.js";
+
+const pasos = $(".pasos");
+const pedirCodigo = $(".pedir-codigo");
+const darCodigo = $(".dar-codigo");
+const correo = $("#correo");
+const codigo = $("#codigo");
+
+function fallar(formulario, texto) {
+  const campo = $("input", formulario);
+  $(".fallo", formulario).textContent = texto;
+  campo.toggleAttribute("aria-invalid", Boolean(texto));
+  if (texto) campo.select();
+}
+
+function pasar(a) {
+  for (const paso of [pedirCodigo, darCodigo]) paso.inert = paso !== a;
+  fallar(a, "");
+  $("input", a).focus();
+}
+
+async function enviar(formulario, cuerpo, ruta, despues) {
+  const botones = $$("button", formulario);
+  for (const b of botones) b.disabled = true;
+  fallar(formulario, "");
+  try {
+    await pedir("POST", `/${pasos.dataset.id}/${ruta}`, cuerpo);
+    despues();
+  } catch (error) {
+    fallar(formulario, error.message);
+  } finally {
+    for (const b of botones) b.disabled = false;
+  }
+}
+
+pedirCodigo.addEventListener("submit", (e) => {
+  e.preventDefault();
+  correo.value = correo.value.trim();
+  if (!correo.checkValidity()) {
+    fallar(pedirCodigo, "Escribe un correo completo.");
+    return;
+  }
+  enviar(pedirCodigo, { correo: correo.value }, "codigo", () => {
+    $(".a-quien").textContent = correo.value;
+    codigo.value = "";
+    pasar(darCodigo);
+  });
+});
+
+darCodigo.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const cifras = codigo.value.replace(/\D/g, "");
+  if (cifras.length !== 6) {
+    fallar(darCodigo, "El código tiene 6 cifras.");
+    return;
+  }
+  enviar(darCodigo, { correo: correo.value, codigo: cifras }, "entrar", () => location.reload());
+});
+
+$("[data-otro=correo]").addEventListener("click", () => pasar(pedirCodigo));
+$("[data-otro=codigo]").addEventListener("click", () => {
+  enviar(darCodigo, { correo: correo.value }, "codigo", () => {
+    codigo.value = "";
+    codigo.focus();
+    avisar("Si está en la lista, va otro código. El anterior ya no vale.");
+  });
+});
+"##

@@ -2,6 +2,14 @@ namespace servidor
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
+        match std.os.args() {
+            a if a.is_empty() => {}
+            a if a.len() == 1 && a[0] == "correo" => return repartir()
+            _ => {
+                std.sys.Stdio.eprintln("openloom-servidor atiende la web; openloom-servidor correo reparte la bandeja")
+                return 2
+            }
+        }
         let c = Config.leer() catch { MalaConfig { causa } => {
             std.sys.Stdio.eprintln(causa)
             return 2
@@ -18,7 +26,7 @@ pub fn main() -> u8 {
 
 priv fn arrancar(c: Config) needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
     std.sys.Fs.make_dir_all(c.datos)?
-    provide { sql.sqlite.Open("${c.datos}/openloom.db", .{}), base.AlDia, Disco.Stat(c.datos.clone()), Intentos.Memoria, Taller.Ffmpeg, Entregas.Memoria, App.OpenLoom(c) } {
+    provide { sql.sqlite.Open("${c.datos}/openloom.db", .{}), base.AlDia, Disco.Stat(c.datos.clone()), Intentos.Memoria, Pedidos.Memoria, Taller.Ffmpeg, Entregas.Memoria, App.OpenLoom(c) } {
         servir(c)?
     }
 }

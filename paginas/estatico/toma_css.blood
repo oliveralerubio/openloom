@@ -94,7 +94,7 @@ svg.icono { width: 1.5rem; height: 1.5rem; display: block; fill: none; stroke: c
 .copiar.copiado > .hecho { visibility: visible; }
 
 label { display: block; font-size: .9375rem; }
-input:not([type]), input[type=search], input[type=password], input[type=url], textarea {
+input:not([type]), input[type=search], input[type=password], input[type=url], input[type=email], textarea {
   display: block;
   width: 100%;
   min-height: 2.75rem;
@@ -350,8 +350,17 @@ textarea { resize: vertical; }
 
 .hoja { display: grid; align-content: center; justify-items: start; gap: .75rem; min-height: 85vh; max-width: 30rem; margin-inline: auto; padding: 1.5rem; }
 .hoja > .icono { width: 2.5rem; height: 2.5rem; color: var(--frambuesa); }
-.pedir-clave { display: grid; gap: .5rem; width: 100%; margin-top: .75rem; }
-.pedir-clave .boton { justify-self: start; }
+.pedir-clave, .paso { display: grid; align-content: start; gap: .5rem; width: 100%; }
+.pedir-clave { margin-top: .75rem; }
+.pedir-clave .boton, .paso .boton { justify-self: start; }
+/* Los dos pasos ocupan el mismo sitio: pasar de uno a otro no mueve nada. */
+.pasos { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+.paso { grid-area: 1 / 1; }
+.paso[inert] { visibility: hidden; }
+.paso p:first-child { margin-bottom: .5rem; }
+.a-quien { display: block; min-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.codigo { max-width: 12rem; font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .15em; }
+.paso .fila { gap: 0 1.25rem; }
 .fallo { min-height: 1.5rem; color: var(--peligro); }
 
 /* Biblioteca */
@@ -376,8 +385,8 @@ textarea { resize: vertical; }
 .video h2 { display: flex; align-items: start; gap: .375rem; font-size: 1.0625rem; }
 .video h2 a { text-decoration: none; }
 .video h2 a:hover { text-decoration: underline; }
-.con-clave { flex: none; color: var(--apagado); }
-.con-clave .icono { width: 1.25rem; height: 1.25rem; }
+.cerrado { flex: none; color: var(--apagado); }
+.cerrado .icono { width: 1.25rem; height: 1.25rem; }
 .video .fila { gap: 0 1.25rem; }
 .vacio { display: grid; justify-items: start; gap: .75rem; max-width: 34rem; padding: 4rem 0; }
 .vacio h2 { font-size: 1.75rem; }
@@ -419,6 +428,18 @@ kbd { padding: .125rem .5rem; border: 1px solid var(--linea); border-bottom-widt
 .interruptor small { display: block; color: var(--apagado); font-size: .9375rem; }
 .interruptor input { appearance: none; flex: none; width: 2.75rem; height: 1.625rem; margin: 0; border: 2px solid var(--apagado); border-radius: 1rem; background: radial-gradient(circle at .625rem 50%, var(--apagado) .4375rem, transparent .5rem); cursor: pointer; }
 .interruptor input:checked { border-color: var(--frambuesa); background: radial-gradient(circle at calc(100% - .625rem) 50%, var(--sobre-frambuesa) .4375rem, transparent .5rem) var(--frambuesa); }
+.acceso { gap: .75rem; }
+.elegir-acceso, .invitar, .detalle { display: grid; justify-items: start; gap: .375rem; width: 100%; }
+.detalle { gap: 1rem; }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+legend { padding: 0; }
+.opcion { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; font-size: 1rem; cursor: pointer; }
+.opcion input { flex: none; width: 1.25rem; height: 1.25rem; margin: 0; }
+.falta-correo { padding: .75rem 1rem; background: var(--sala); }
+.invitados { width: 100%; }
+.invitados li { padding: .75rem 0 .25rem; border-top: 1px solid var(--linea); }
+.invitados strong { display: block; }
+.invitados .fila { gap: 0 1.25rem; }
 .secreto { padding: .375rem .75rem; border: 1px dashed var(--apagado); border-radius: 6px; background: var(--hoja); font-family: ui-monospace, monospace; font-size: 1.25rem; user-select: all; }
 .curva { display: block; width: 100%; height: 5rem; margin-top: .75rem; border-bottom: 1px solid var(--apagado); }
 .curva path { fill: var(--cinta); }

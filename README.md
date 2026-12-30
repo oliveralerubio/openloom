@@ -44,6 +44,15 @@ Es nuevo y está hecho para una sola persona dueña. El servidor, las páginas y
    ./construir servidor && ./instalar servidor MI_SERVIDOR
    ```
 
+   Para los videos de solo invitados hace falta enviar correos con [Resend](https://resend.com). Crea también `/etc/openloom/correo.env`, de root y con permisos 600, y repite `./instalar servidor`:
+
+   ```
+   OPENLOOM_RESEND_CLAVE=re_…
+   OPENLOOM_CORREO_DE=OpenLoom <videos@example.com>
+   ```
+
+   `OPENLOOM_NOMBRE`, en `servidor.env`, es opcional: el nombre de quien invita.
+
 3. **Caddy.** Añade [`despliegue/Caddyfile`](despliegue/Caddyfile) y [`despliegue/Caddyfile.global`](despliegue/Caddyfile.global) a tu configuración; sus comentarios dicen qué cambiar.
 
 4. **El PC:**

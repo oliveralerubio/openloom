@@ -61,3 +61,37 @@ test "los cambios ausentes no viajan como cambios" {
     assert (c.titulo ?? "") == "Hola"
     assert c.conservar.is_none()
 }
+
+test "un código son seis cifras, todas igual de probables" {
+    assert (codigo([0, 0, 0, 7]) ?? "") == "000007"
+    assert (codigo([0xFF, 0xF1, 0x3D, 0x7F]) ?? "") == "999999"
+    assert codigo([0xFF, 0xF1, 0x3D, 0x80]).is_none()
+    assert codigo([1, 2, 3]).is_none()
+}
+
+test "un correo es una sola dirección y nada más" {
+    assert (correo("  Ana.Gil+cine@Sub.Example.COM \n") ?? "") == "ana.gil+cine@sub.example.com"
+    let largo = std.text.join(["a" for _ in 0..64], "")
+    assert correo("$largo@example.com").is_some()
+    let malos: Vec<str> = [
+        "", "ana", "@example.com", "ana@", "ana@example", "ana@@example.com", "ana@a@example.com", "a na@example.com",
+        "ana@example.com,eva@example.com", "ana@example.com;eva@example.com", "ana@example.com eva@example.com",
+        "ana@example.com\r\nBcc: eva@example.com", "ana\n@example.com", "ana\t@example.com", "Ana <ana@example.com>",
+        "<ana@example.com>", "\"ana\"@example.com", "ana'@example.com", "ana\\@example.com", "ana\0@example.com", "ana\u{7f}@example.com",
+        ".ana@example.com", "ana.@example.com", "a..na@example.com", "ana@-example.com", "ana@example-.com", "ana@example..com",
+        "ana@.example.com", "ana@example.com.", "ana@example.c", "ana@[127.0.0.1]", "añá@example.com", "ana@examplé.com",
+        "a$largo@example.com", "ana@a$largo.com",
+        "ana@${std.text.join([largo[0..60].clone() for _ in 0..5], ".")}.com",
+    ]
+    for malo in malos { assert correo(malo).is_none() }
+}
+
+test "un asunto cabe en una línea" {
+    assert una_linea(" Hola\r\nBcc: x@y.co\u{2028}\u{85}\t ñ \0") == "Hola  Bcc: x@y.co    ñ"
+}
+
+test "un cliente y un servidor de versiones distintas se entienden" {
+    let viejo = "{\"id\":\"a\",\"titulo\":\"\",\"titulo_propio\":false,\"espacio\":\"p\",\"estado\":\"listo\",\"creado\":1,\"caduca\":null,\"bytes\":1,\"duracion_ms\":1,\"ancho\":1,\"alto\":1,\"con_clave\":true,\"comentarios_abiertos\":true,\"resumen\":\"\",\"boton_texto\":\"\",\"boton_enlace\":\"\",\"visitas\":0}"
+    assert std.json.decode<Video>(viejo)?.acceso is .Enlace
+    assert std.json.encode(Acceso.Invitados) == "\"invitados\""
+}

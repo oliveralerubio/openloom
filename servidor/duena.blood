@@ -8,7 +8,7 @@ priv fn atender_duena(c: Config, ruta: Ruta, req: http.Request) -> http.Response
     if negar_a_extranos(c, req) is .Some(n) { fail n }
     match ruta {
         .Biblioteca => return biblioteca(c, req)?
-        .Lista => return http.Response.json(200, visibles(filtro(req))?)
+        .Lista => return http.Response.json(200, [EnLista { con_clave: !(v.acceso is .Enlace), video: v.clone() } for v in visibles(filtro(req))?])
         .Crear => return crear(c, cuerpo<nucleo.Nuevo>(req)?)?
         .BorrarComentario => {
             base.borrar_comentario(std.num.parse_i64(req.param(0) ?? "") ?? -1)?
@@ -23,14 +23,21 @@ priv fn atender_duena(c: Config, ruta: Ruta, req: http.Request) -> http.Response
         .Posicion => return con_posicion(hecho(), posicion(c, v)?)
         .Cerrar => return cerrar_subida(c, v, cuerpo<nucleo.Cierre>(req)?.bytes)?
         .PonerClave => return poner_clave(v.id)?
+        .Invitar => return invitar(c, v, cuerpo<nucleo.Invitacion>(req)?)?
+        .Avisar => return reenviar(c, v, invitacion_de(req))?
+        .QuitarInvitado => base.quitar_invitado(v.id, invitacion_de(req))?
         .Recortar => return recortar(c, v, cuerpo<nucleo.Recorte>(req)?)?
         .Cambiar => cambiar(v.id, cuerpo<nucleo.Cambios>(req)?)?
-        .QuitarClave => base.poner_huella(v.id, .None)?
+        .QuitarClave => base.quitar_huella(v.id)?
         .Texto => poner_texto(v.id, cuerpo<nucleo.Texto>(req)?)?
         _ => borrar_video(c, v.id)?
     }
     hecho()
 }
+
+/// Un `openloom` anterior no entiende la lista sin `con_clave`.
+@derive(std.Json)
+priv struct EnLista { @std.Json(flatten) video: nucleo.Video, con_clave: bool }
 
 priv fn filtro(req: http.Request) -> base.Filtro {
     let campos = http.Form.parse(http.query_text(req.rx, req.head))
@@ -54,7 +61,7 @@ priv fn espacios() -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error
     hay
 }
 
-/// Con el pase de cada video con clave, para que la dueña lo vea sin escribirla.
+/// Con el pase de cada video cerrado, para que la dueña lo vea sin que se le pida nada.
 priv fn biblioteca(c: Config, req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let f = filtro(req)
     let videos = visibles(f)?
@@ -69,9 +76,8 @@ priv fn biblioteca(c: Config, req: http.Request) -> http.Response needs { sql.Db
     r
 }
 
-priv fn abrir(move r: http.Response, c: Config, v: nucleo.Video) -> http.Response needs { sql.Db } fails { sql.Error } {
-    if !v.con_clave { return r }
-    match base.leer_huella(v.id)? { .Some(h) => con_pase(r, c, v.id, h), .None => r }
+priv fn abrir(move r: http.Response, c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if v.acceso is .Enlace { r } else { con_pase(r, c, v.id, base.puerta(v.id)?, ALGUIEN) }
 }
 
 priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -82,6 +88,8 @@ priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std
         con_subtitulos: !base.frases(v.id)?.is_empty()
         recorte_fallido: base.recorte_fallido(v.id)?
         espacios: espacios()?
+        invitados: base.invitados(v.id)?
+        con_correo: c.correo
         video: v.clone()
     }
     abrir(pagina_html(200, paginas.pagina_ajustes(ficha, c.origen, ahora())), c, v)?
@@ -142,6 +150,7 @@ priv fn cambiar(id: str, n: nucleo.Cambios) needs { sql.Db, std.sys.Clock } fail
         comentarios_abiertos: n.comentarios_abiertos
         boton_texto: limpio(n.boton_texto)
         boton_enlace: limpio(n.boton_enlace)
+        solo_invitados: n.solo_invitados
     }, ahora())?
 }
 
@@ -151,7 +160,7 @@ priv fn limpio(s: Option<str>) -> Option<str> {
 
 priv fn poner_clave(id: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let clave = azar(nucleo.CLAVE_LARGO)?
-    base.poner_huella(id, .Some(huella(clave, azar(16)?)))?
+    base.poner_huella(id, huella(clave, azar(16)?))?
     http.Response.json(200, nucleo.Clave { clave })
 }
 

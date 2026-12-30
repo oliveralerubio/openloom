@@ -1,0 +1,45 @@
+/// Los mensajes que se mandan a los invitados: cortos, sin imágenes ni nada que avise de que se abrieron.
+namespace paginas
+
+pub struct Carta { pub asunto: str, pub texto: str, pub html: str }
+
+/// `nombre` es el de la dueña y puede venir vacío.
+pub fn carta_invitacion(nombre: str, titulo: str, enlace: str) -> Carta {
+    let limpio = nucleo.una_linea(titulo)
+    let video = if limpio.is_empty() { "un video" } else { "«$limpio»" }
+    let asunto = if nombre.is_empty() { "Te invitaron a ver $video" } else { "$nombre te invitó a ver $video" }
+    let como = "Al abrirlo, escribe este mismo correo y te llegará un código para entrar. No hace falta crear una cuenta."
+    Carta {
+        texto: "$asunto.\n\n$enlace\n\n$como\n"
+        html: carta(html"""
+            <p>$asunto.</p>
+            <p><a href="$enlace">$enlace</a></p>
+            <p>$como</p>
+            """)
+        asunto
+    }
+}
+
+pub fn carta_codigo(codigo: str) -> Carta {
+    let como = "Es tu código para ver el video. Vale 10 minutos y sirve una sola vez."
+    let ajeno = "Si no lo pediste, ignora este mensaje."
+    Carta {
+        asunto: "$codigo es tu código para ver el video"
+        texto: "$codigo\n\n$como\n\n$ajeno\n"
+        html: carta(html"""
+            <h1>$codigo</h1>
+            <p>$como</p>
+            <p>$ajeno</p>
+            """)
+    }
+}
+
+priv fn carta(cuerpo: html.Html) -> str {
+    let h = html"""
+        <!DOCTYPE html>
+        <html lang="es"><head><meta charset="utf-8"></head><body>
+        $cuerpo
+        </body></html>
+        """
+    h.into_str()
+}

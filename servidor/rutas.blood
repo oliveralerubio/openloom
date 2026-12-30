@@ -3,8 +3,9 @@ namespace servidor
 
 @derive(Copy, Eq)
 priv enum Ruta {
-    Salud, Estatico, Pagina, Insertar, DarClave, Video, Miniatura, Subtitulos, Estado, Comentar, Reaccionar, Visitar
+    Salud, Estatico, Pagina, Insertar, DarClave, Video, Miniatura, Subtitulos, Estado, Comentar, Reaccionar, Visitar, PedirCodigo, Entrar
     Biblioteca, Ajustes, Crear, Tramo, Posicion, Cerrar, Lista, Cambiar, PonerClave, QuitarClave, Texto, Recortar, Borrar, BorrarComentario
+    Invitar, QuitarInvitado, Avisar
 }
 
 @derive(Copy)
@@ -20,6 +21,8 @@ priv fn tabla() -> Vec<(str, Fila)> {
         ("/{id}", Fila { ruta: .Pagina, metodo: .Get })
         ("/{id}/insertar", Fila { ruta: .Insertar, metodo: .Get })
         ("/{id}/clave", Fila { ruta: .DarClave, metodo: .Post, cuerpo_max: CUERPO })
+        ("/{id}/codigo", Fila { ruta: .PedirCodigo, metodo: .Post, cuerpo_max: CUERPO })
+        ("/{id}/entrar", Fila { ruta: .Entrar, metodo: .Post, cuerpo_max: CUERPO })
         ("/{id}/video", Fila { ruta: .Video, metodo: .Get })
         ("/{id}/miniatura", Fila { ruta: .Miniatura, metodo: .Get })
         ("/{id}/subtitulos.vtt", Fila { ruta: .Subtitulos, metodo: .Get })
@@ -37,6 +40,9 @@ priv fn tabla() -> Vec<(str, Fila)> {
         ("/api/videos/{id}", Fila { ruta: .Cambiar, metodo: .Patch, cuerpo_max: CUERPO })
         ("/api/videos/{id}/clave", Fila { ruta: .PonerClave, metodo: .Post, cuerpo_max: CUERPO })
         ("/api/videos/{id}/clave", Fila { ruta: .QuitarClave, metodo: .Delete })
+        ("/api/videos/{id}/invitados", Fila { ruta: .Invitar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/api/videos/{id}/invitados/{n}", Fila { ruta: .QuitarInvitado, metodo: .Delete })
+        ("/api/videos/{id}/invitados/{n}/aviso", Fila { ruta: .Avisar, metodo: .Post, cuerpo_max: CUERPO })
         ("/api/videos/{id}/texto", Fila { ruta: .Texto, metodo: .Put, cuerpo_max: nucleo.TRAMO_MAX })
         ("/api/videos/{id}/recortar", Fila { ruta: .Recortar, metodo: .Post, cuerpo_max: CUERPO })
         ("/api/videos/{id}", Fila { ruta: .Borrar, metodo: .Delete })
@@ -52,7 +58,7 @@ priv fn no_existe() -> Negado { Negado { estado: 404, texto: "Este video no exis
 
 priv fn invalido(texto: str) -> Negado { Negado { estado: 422, texto: texto.clone() } }
 
-pub layer App.OpenLoom(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, Disco, Intentos } {
+pub layer App.OpenLoom(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, Disco, Intentos, Pedidos } {
     let filas: Vec<(str, Fila)> = tabla()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -80,7 +86,7 @@ pub layer App.OpenLoom(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.
 }
 
 priv fn es_de_duena(r: Ruta) -> bool {
-    !(r is .Salud | .Estatico | .Pagina | .Insertar | .DarClave | .Video | .Miniatura | .Subtitulos | .Estado | .Comentar | .Reaccionar | .Visitar)
+    !(r is .Salud | .Estatico | .Pagina | .Insertar | .DarClave | .Video | .Miniatura | .Subtitulos | .Estado | .Comentar | .Reaccionar | .Visitar | .PedirCodigo | .Entrar)
 }
 
 /// `None` si puede pasar. También corre antes de leer el cuerpo.

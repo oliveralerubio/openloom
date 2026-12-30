@@ -1,0 +1,117 @@
+/// Invitar, dar códigos y dejar los mensajes en la bandeja (spec 05).
+namespace servidor
+
+/// Quien pide un código espera aquí a la vuelta siguiente. Así pedirlo cuesta lo mismo esté o no
+/// invitado ese correo.
+pub service Pedidos {
+    fn poner(id: str, correo: str)
+    fn sacar() -> Vec<(str, str)>
+}
+
+pub layer Pedidos.Memoria: Pedidos {
+    let todos: Shared<Mutex<Vec<(str, str)>>> = std.sync.Shared.new_mutex<Vec<(str, str)>>([])
+    fn poner(id: str, correo: str) { std.sync.Shared.with_mutex(todos) { mut t => t.push((id.clone(), correo.clone())) } }
+    fn sacar() -> Vec<(str, str)> { std.sync.Shared.with_mutex(todos) { mut t => std.mem.take(mut t) } }
+}
+
+/// Un correo mal escrito tampoco se dice: la respuesta es siempre la misma.
+priv fn pedir_codigo(c: Config, id: str, p: nucleo.PideCodigo) -> http.Response needs { Pedidos } {
+    if c.correo && nucleo.correo(p.correo) is .Some(correo) { Pedidos.poner(id, correo) }
+    hecho()
+}
+
+priv fn mandar_codigos(c: Config) needs { Pedidos, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError, std.os.Errno } {
+    for pedido in Pedidos.sacar() {
+        let (id, correo) = pedido
+        let codigo = codigo_al_azar()?
+        if base.poner_codigo(id, correo, huella_codigo(c, id, correo, codigo), ahora())? {
+            publicar(c, .Codigo, correo, paginas.carta_codigo(codigo))?
+        }
+    }
+}
+
+priv fn codigo_al_azar() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    loop {
+        if nucleo.codigo(std.sys.Random.bytes(4)?) is .Some(s) { return s }
+    }
+}
+
+priv fn huella_codigo(c: Config, id: str, correo: str, codigo: str) -> str { firma(c, "codigo $id $correo $codigo") }
+
+priv fn entrar(c: Config, id: str, e: nucleo.Entrada) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+    let correo = nucleo.correo(e.correo) ?? ""
+    let .Some(n) = base.gastar_codigo(id, correo, huella_codigo(c, id, correo, e.codigo.replace(" ", "")), ahora())? else {
+        fail Negado { estado: 403, texto: "Código incorrecto o caducado." }
+    }
+    con_pase(hecho(), c, id, .Invitados, n)
+}
+
+priv fn invitacion_de(req: http.Request) -> i64 { std.num.parse_i64(req.param(1) ?? "") ?? -1 }
+
+priv fn invitar(c: Config, v: nucleo.Video, i: nucleo.Invitacion) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Negado, sql.Error, std.sys.IoError, std.os.Errno } {
+    let correos: Vec<str> = []
+    for escrito in i.correos {
+        let .Some(correo) = nucleo.correo(escrito) else { fail invalido("«${acortar(escrito, 60)}» no es un correo.") }
+        correos.push(correo)
+    }
+    if correos.is_empty() { fail invalido("Escribe al menos un correo.") }
+    let nuevos = base.invitar(v.id, correos) catch {
+        base.NoCaben { .. } => fail invalido("En cada video caben ${nucleo.INVITADOS_MAX} invitados. No se añadió a nadie.")
+        e => fail e
+    }
+    let hecha = nucleo.Invitacion.Hecha { nuevos: nuevos.len(), avisados: 0, sin_aviso: "" }
+    if i.avisar {
+        for nuevo in nuevos {
+            hecha.sin_aviso = avisar(c, v, nuevo.correo)?
+            if !hecha.sin_aviso.is_empty() { break }
+            hecha.avisados += 1
+        }
+    }
+    http.Response.json(200, hecha)
+}
+
+priv fn reenviar(c: Config, v: nucleo.Video, n: i64) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Negado, sql.Error, std.sys.IoError, std.os.Errno } {
+    for i in base.invitados(v.id)? {
+        if i.n != n { continue }
+        let sin_aviso = avisar(c, v, i.correo)?
+        if !sin_aviso.is_empty() { fail Negado { estado: 503, texto: sin_aviso } }
+        return hecho()
+    }
+    fail Negado { estado: 404, texto: "Esa persona ya no está invitada." }
+}
+
+/// Por qué no se le pudo avisar, o nada si el aviso ya va en camino.
+priv fn avisar(c: Config, v: nucleo.Video, correo: str) -> str needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError, std.os.Errno } {
+    if !c.correo { return "Falta configurar el correo en el servidor, así que no se avisó a nadie." }
+    if !base.apuntar_aviso(ahora())? { return "Hoy ya no caben más avisos por correo. Manda tú el enlace o reenvía el aviso mañana." }
+    publicar(c, .Aviso, correo, paginas.carta_invitacion(c.nombre, v.titulo, "${c.origen}/${v.id}"))?
+    ""
+}
+
+/// 0640: quien reparte es otro usuario del mismo grupo. Lo que escribe `Fs.write` solo lo lee su dueño.
+priv fn escribir_para_el_grupo(ruta: str, texto: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(ruta), .Truncate, 0x1A0)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, texto)?
+}
+
+@derive(Copy)
+priv enum Clase { Codigo, Aviso }
+
+/// Se escribe aparte y se renombra: quien reparte nunca ve un mensaje a medias. El nombre pone los
+/// códigos antes que los avisos.
+priv fn publicar(c: Config, clase: Clase, para: str, carta: paginas.Carta) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let hora = ahora()
+    let (turno, dura) = match clase { .Codigo => (1u64, 900i64), .Aviso => (2u64, 86_400i64) }
+    let m = nucleo.Mensaje {
+        id: azar(nucleo.ID_LARGO)?
+        para: para.clone()
+        asunto: carta.asunto.clone()
+        texto: carta.texto.clone()
+        html: carta.html.clone()
+        vence: hora + dura
+    }
+    let a_medias = "${bandeja(c.datos)}/a-medias"
+    escribir_para_el_grupo(a_medias, std.json.encode(m))?
+    std.sys.Fs.rename(a_medias, "${nuevos(c.datos)}/$turno-$hora-${m.id}.json")?
+}

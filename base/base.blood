@@ -76,18 +76,30 @@ pub fn cambiar(id: str, c: nucleo.Cambios, ahora: i64) needs { sql.Db } fails { 
         caduca = CASE ${c.conservar} WHEN 1 THEN NULL WHEN 0 THEN coalesce(caduca, ${ahora + nucleo.CADUCA_S}) ELSE caduca END,
         comentarios_abiertos = coalesce(${c.comentarios_abiertos}, comentarios_abiertos),
         boton_texto = coalesce(${c.boton_texto}, boton_texto),
-        boton_enlace = coalesce(${c.boton_enlace}, boton_enlace)
+        boton_enlace = coalesce(${c.boton_enlace}, boton_enlace),
+        huella = CASE ${c.solo_invitados} WHEN 1 THEN 'invitados' WHEN 0 THEN nullif(huella, 'invitados') ELSE huella END
         WHERE id = $id")?
 }
 
-/// Guarda la huella de la clave, nunca la clave. `None` la quita.
-pub fn poner_huella(id: str, huella: Option<str>) needs { sql.Db } fails { sql.Error } {
+/// Guarda la huella de la clave, nunca la clave. Si el video era de invitados, deja de serlo.
+pub fn poner_huella(id: str, huella: str) needs { sql.Db } fails { sql.Error } {
     una(sql"UPDATE video SET huella = $huella WHERE id = $id")?
 }
 
-/// `None` si el video no tiene clave o no existe.
-pub fn leer_huella(id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT huella FROM video WHERE id = $id".scalar_opt<str>()?
+/// A uno de invitados no lo abre.
+pub fn quitar_huella(id: str) needs { sql.Db } fails { sql.Error } {
+    una(sql"UPDATE video SET huella = CASE WHEN huella = 'invitados' THEN huella END WHERE id = $id")?
+}
+
+pub enum Puerta { Abierta, Clave(str), Invitados }
+
+/// Lo que se pide para ver el video, con la huella de la clave si la tiene.
+pub fn puerta(id: str) -> Puerta needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT huella FROM video WHERE id = $id".scalar<Option<str>>()? {
+        .None => .Abierta
+        .Some("invitados") => .Invitados
+        .Some(h) => .Clave(h)
+    }
 }
 
 /// Sustituye todo el texto anterior. Llega con los tiempos del original: se le hacen los mismos
@@ -140,7 +152,9 @@ priv fn mover(id: str, r: nucleo.Recorte, m: Medidas) needs { sql.Db } fails { s
         let _ = sql"DELETE FROM ${sql.ident(tabla)} WHERE video = $id AND (segundo < ${r.desde} OR segundo > ${r.hasta})".exec()?
         let _ = sql"UPDATE ${sql.ident(tabla)} SET segundo = segundo - ${r.desde} WHERE video = $id".exec()?
     }
-    let _ = sql"UPDATE visita SET segundo = max(min(segundo, ${r.hasta}) - ${r.desde}, 0) WHERE video = $id".exec()?
+    for tabla in ["visita", "invitado"] {
+        let _ = sql"UPDATE ${sql.ident(tabla)} SET segundo = max(min(segundo, ${r.hasta}) - ${r.desde}, 0) WHERE video = $id".exec()?
+    }
 }
 
 priv fn sustituir(id: str, frases: Vec<nucleo.Frase>, capitulos: Vec<nucleo.Capitulo>) needs { sql.Db } fails { sql.Error } {

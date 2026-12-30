@@ -1,0 +1,161 @@
+/// `openloom-servidor correo`: reparte una vez lo que haya en la bandeja y termina. Es el único que
+/// tiene la clave de Resend, y nunca atiende a nadie.
+namespace servidor
+
+priv fn bandeja(datos: str) -> str { "$datos/correo" }
+
+/// Lo que deja la web. systemd mira esta carpeta, así que lo primero es vaciarla.
+priv fn nuevos(datos: str) -> str { "$datos/correo/nuevos" }
+
+/// Lo que se está mandando o espera otro intento.
+priv fn espera(datos: str) -> str { "$datos/correo/espera" }
+
+priv fn preparar_bandeja(datos: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(nuevos(datos))?
+    std.sys.Fs.make_dir_all(espera(datos))?
+}
+
+pub struct ConfigCorreo {
+    pub datos: str
+    /// `Nombre <correo>` o solo el correo.
+    pub de: str
+    pub clave: str
+    /// Sin barra final.
+    pub url: str
+}
+
+pub fn ConfigCorreo.leer(datos: str) -> ConfigCorreo needs { std.sys.Env } fails { MalaConfig } {
+    let de = nucleo.una_linea(std.sys.Env.var("OPENLOOM_CORREO_DE") ?? "")
+    if !de.contains("@") { fail MalaConfig { causa: "OPENLOOM_CORREO_DE debe ser como OpenLoom <videos@example.com>" } }
+    let clave = nucleo.una_linea(std.sys.Env.var("OPENLOOM_RESEND_CLAVE") ?? "")
+    if clave.is_empty() { fail MalaConfig { causa: "Falta OPENLOOM_RESEND_CLAVE" } }
+    let url = std.sys.Env.var("OPENLOOM_RESEND_URL") ?? "https://api.resend.com"
+    if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1:") { fail MalaConfig { causa: "OPENLOOM_RESEND_URL debe empezar por https://" } }
+    ConfigCorreo { datos: datos.clone(), de, clave, url }
+}
+
+priv fn repartir() -> u8 needs { std.sys.Host } {
+    let datos = std.sys.Env.var("OPENLOOM_DATOS") ?? ""
+    try {
+        recoger(datos)?
+        let c = ConfigCorreo.leer(datos)?
+        provide { Correo.Curl(c) } { vaciar(datos)? }
+        0
+    } catch {
+        MalaConfig { causa } => {
+            std.sys.Stdio.eprintln(causa)
+            2
+        }
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("falló la bandeja del correo: $kind")
+            1
+        }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Resultado { Enviado, Rechazado { estado: u64 }, Luego { estado: u64 }, SinRed }
+
+pub service Correo { fn enviar(m: nucleo.Mensaje) -> Resultado }
+
+priv fn recoger(datos: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in std.sys.Fs.list(nuevos(datos))? { std.sys.Fs.rename("${nuevos(datos)}/${f.name}", "${espera(datos)}/${f.name}")? }
+}
+
+/// Resend admite pocas peticiones por segundo.
+priv const PAUSA_MS: i64 = 600
+
+/// Intenta cada mensaje una vez, y los que lleguen mientras tanto. Lo que no salga espera al timer.
+priv fn vaciar(datos: str) needs { Correo, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let probados: Set<str> = Set.new<str>()
+    loop {
+        recoger(datos)?
+        let nombres = [f.name.clone() for f in std.sys.Fs.list(espera(datos))?]
+        nombres.retain { n => !probados.contains(n) }
+        if nombres.is_empty() { return }
+        nombres.sort()
+        let _ = probados.insert(nombres[0].clone())
+        if intentar("${espera(datos)}/${nombres[0]}")? is .SinRed { return }
+    }
+}
+
+/// Al registro va qué contestó Resend, nunca a quién ni qué decía.
+priv fn intentar(archivo: str) -> Resultado needs { Correo, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(archivo)?
+    let r: Resultado = match try std.json.decode_bytes<nucleo.Mensaje>(bytes) {
+        .Err(_) => .Rechazado(0)
+        .Ok(m) => if m.vence <= ahora() { .Rechazado(0) } else {
+            let dado = Correo.enviar(m)
+            std.sys.Clock.sleep(std.time.millis(PAUSA_MS))
+            dado
+        }
+    }
+    match r {
+        .Enviado => {}
+        .Rechazado(0) => std.sys.Stdio.eprintln("se tiró un mensaje caducado o ilegible")
+        .Rechazado(estado) => std.sys.Stdio.eprintln("Resend rechazó un mensaje ($estado): no se repite")
+        .Luego(estado) => std.sys.Stdio.eprintln("Resend contestó $estado: se probará otra vez")
+        .SinRed => std.sys.Stdio.eprintln("Resend no contesta: se probará otra vez")
+    }
+    if r is .Enviado | .Rechazado(_) { std.sys.Fs.remove(archivo)? }
+    r
+}
+
+@derive(std.Json)
+priv struct PideResend { from: str, to: Vec<str>, subject: str, text: str, html: str }
+
+/// Lo que solo puede ser culpa del mensaje no se repite. Una clave o un remitente mal puestos, sí:
+/// saldrá cuando se arreglen, si no ha caducado.
+priv fn segun(estado: u64) -> Resultado {
+    match estado {
+        0 => .SinRed
+        e if e >= 200 && e < 300 => .Enviado
+        400 | 413 | 422 => .Rechazado(estado)
+        _ => .Luego(estado)
+    }
+}
+
+/// La clave y el mensaje van por la entrada estándar: los argumentos de un proceso los ve cualquiera.
+priv fn orden_curl(c: ConfigCorreo, m: nucleo.Mensaje) -> str {
+    let cuerpo = std.json.encode(PideResend { from: c.de.clone(), to: [m.para.clone()], subject: m.asunto.clone(), text: m.texto.clone(), html: m.html.clone() })
+    let red = if c.url.starts_with("https://") { "=https" } else { "=http" }
+    let s = "silent\ngloboff\nconnect-timeout = 10\nmax-time = 20\noutput = \"/dev/null\"\nwrite-out = \"%{http_code}\"\n"
+    s.push("proto = ${citar(red)}\nurl = ${citar("${c.url}/emails")}\n")
+    s.push("header = ${citar("Authorization: Bearer ${c.clave}")}\nheader = \"Content-Type: application/json\"\n")
+    s.push("header = ${citar("Idempotency-Key: ${m.id}")}\ndata-raw = ${citar(cuerpo)}\n")
+    s
+}
+
+/// Entre comillas para la configuración de curl.
+priv fn citar(s: str) -> str {
+    let q = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    "\"$q\""
+}
+
+pub layer Correo.Curl(c: ConfigCorreo): Correo needs { std.sys.Process } {
+    fn enviar(m: nucleo.Mensaje) -> Resultado { segun(hablar_con_curl(orden_curl(c, m)) ?? 0) }
+}
+
+priv fn hablar_con_curl(entrada: str) -> u64 needs { std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let orden = std.sys.command("curl")
+    for a in ["-q", "--config", "-"] { std.sys.arg(mut orden, a) }
+    // Sin el entorno de este proceso, que lleva la clave.
+    orden.env = .Some(["PATH=/usr/local/bin:/usr/bin:/bin"])
+    std.sys.timeout(mut orden, 30_000_000_000)
+    let opciones = std.sys.SpawnOptions.piped()
+    opciones.stderr = .Null
+    let hijo = std.sys.spawn_io(orden, opciones)?
+    let salida = std.bytes.Bytes.new()
+    if (try conversar(mut hijo, entrada, mut salida)) is .Err(e) {
+        std.sys.IoChild.abort(move hijo)
+        fail e
+    }
+    let _ = std.sys.IoChild.close_exit(move hijo)?
+    std.num.parse_u64(std.text.from_utf8_lossy(salida).trim())?
+}
+
+priv fn conversar(mut hijo: std.sys.IoChild, entrada: str, mut salida: std.bytes.Bytes) needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.IoChild.write_all(mut hijo, entrada)?
+    std.sys.IoChild.close_stdin(mut hijo)
+    while std.sys.IoChild.read_stdout_some(mut hijo, mut salida)? > 0 {}
+}

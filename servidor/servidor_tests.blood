@@ -3,7 +3,7 @@ namespace servidor
 priv const CLAVE: str = "clave-de-prueba-de-mas-de-32-letras"
 priv const OTRA: str = "otra-clave-de-prueba-de-mas-de-32-l"
 
-priv fn config() -> Config { Config { clave: CLAVE, datos: "/datos", origen: "https://videos.example.com", puerto: 1 } }
+priv fn config() -> Config { Config { clave: CLAVE, datos: "/datos", origen: "https://videos.example.com", puerto: 1, correo: true, nombre: "Ana" } }
 
 priv layer Disco.Amplio: Disco { fn libre() -> u64 fails { std.sys.IoError } { 100_000_000_000 } }
 
@@ -28,7 +28,7 @@ priv layer Taller.Falso: Taller needs { std.sys.Fs } {
 
 priv layer Prueba = {
     std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null
-    sql.sqlite.Memory, base.AlDia, Disco.Amplio, Intentos.Memoria, Taller.Falso
+    sql.sqlite.Memory, base.AlDia, Disco.Amplio, Intentos.Memoria, Pedidos.Memoria, Taller.Falso
 }
 
 
@@ -240,7 +240,7 @@ test "un tramo solo entra donde termina lo recibido" {
 }
 
 test "si no cabe se rechaza al empezar" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, base.AlDia, Disco.Lleno, Intentos.Memoria, App.OpenLoom(config()) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, base.AlDia, Disco.Lleno, Intentos.Memoria, Pedidos.Memoria, App.OpenLoom(config()) } {
         assert pc(.Post, "/api/videos", "{\"titulo\":\"\",\"espacio\":\"personal\"}").status == 507
     }
     provide { Prueba, App.OpenLoom(config()) } {

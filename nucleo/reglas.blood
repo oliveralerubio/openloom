@@ -8,6 +8,13 @@ pub const LIBRE_MIN: u64 = 8_589_934_592
 pub const CADUCA_S: i64 = 2_592_000
 pub const ID_LARGO: u64 = 22
 pub const CLAVE_LARGO: u64 = 10
+pub const INVITADOS_MAX: u64 = 50
+pub const CODIGO_S: i64 = 600
+pub const CODIGO_FALLOS: u64 = 5
+pub const CODIGOS_HORA: u64 = 5
+pub const ENVIOS_DIA: u64 = 90
+/// Lo que pueden gastar los avisos: el resto queda para que los invitados reciban su código.
+pub const AVISOS_DIA: u64 = 60
 
 const LETRAS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
@@ -29,11 +36,53 @@ pub fn es_id(s: str) -> bool { s.len() == ID_LARGO && solo_letras(s) }
 
 priv fn solo_letras(s: str) -> bool {
     for i in 0..s.len() {
-        let b = s.byte(i)
-        let vale = (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
-        if !vale { return false }
+        if !letra_o_cifra(s.byte(i)) { return false }
     }
     true
+}
+
+priv fn letra_o_cifra(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+/// Seis cifras hechas con cuatro bytes al azar. `None`: esos bytes harían unas más probables que
+/// otras, pide más y repite.
+pub fn codigo(azar: [u8]) -> Option<str> {
+    let n: u64 = 0
+    for b in azar { n = n * 256 + b.to_u64() }
+    if azar.len() == 4 && n < 4_294_000_000 { .Some(cifras(n % 1_000_000, 6)) } else { .None }
+}
+
+/// La dirección en minúsculas y sin blancos alrededor, o `None` si no es una sola dirección normal.
+/// Solo deja pasar letras, cifras y `._%+-`: nada con lo que colar otra cabecera u otro destinatario.
+pub fn correo(s: str) -> Option<str> {
+    let c = std.text.ascii_lower_str(s.trim())
+    if c.len() > 254 { return .None }
+    let partes = c.split("@")
+    if partes.len() != 2 { return .None }
+    let nombre = partes[0]
+    if nombre.is_empty() || nombre.len() > 64 || nombre.starts_with(".") || nombre.ends_with(".") || nombre.contains("..") { return .None }
+    for i in 0..nombre.len() {
+        let b = nombre.byte(i)
+        if !letra_o_cifra(b) && b != '.' && b != '_' && b != '%' && b != '+' && b != '-' { return .None }
+    }
+    let etiquetas = partes[1].split(".")
+    if etiquetas.len() < 2 || etiquetas[etiquetas.len() - 1].len() < 2 { return .None }
+    for e in etiquetas {
+        if e.is_empty() || e.len() > 63 || e.starts_with("-") || e.ends_with("-") { return .None }
+        for i in 0..e.len() {
+            if !letra_o_cifra(e.byte(i)) && e.byte(i) != '-' { return .None }
+        }
+    }
+    .Some(c)
+}
+
+/// En una sola línea y sin caracteres de control, para el asunto de un correo.
+pub fn una_linea(s: str) -> str {
+    let salida = ""
+    for c in s.chars() {
+        let raro = c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x2028 || c == 0x2029
+        if raro { salida.push(" ") } else { std.text.push_char(mut salida, c) }
+    }
+    salida.trim()
 }
 
 /// Las que se ofrecen bajo el video, en este orden.

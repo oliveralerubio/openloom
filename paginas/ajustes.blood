@@ -11,6 +11,9 @@ pub struct Ficha {
     /// El último recorte que se pidió no se pudo hacer.
     pub recorte_fallido: bool,
     pub espacios: Vec<str>,
+    pub invitados: Vec<nucleo.Invitado>,
+    /// El servidor puede mandar correos.
+    pub con_correo: bool,
 }
 
 /// `GET /biblioteca/{id}`. `ahora` son segundos desde 1970.
@@ -50,7 +53,7 @@ pub fn pagina_ajustes(f: Ficha, base: str, ahora: i64) -> str {
         <div class="opciones">
         ${datos(f)}
         ${permisos(f.video, ahora)}
-        ${clave(f.video)}
+        ${acceso(f)}
         ${boton_propio(f.video)}
         <section>
         <h2>Borrar</h2>
@@ -114,28 +117,99 @@ priv fn permisos(v: nucleo.Video, ahora: i64) -> html.Html {
     """
 }
 
-priv fn clave(v: nucleo.Video) -> html.Html {
-    let botones = if v.con_clave {
+/// Elegir no cambia nada hasta guardar: con el teclado se pasa por todas las opciones.
+priv fn acceso(f: Ficha) -> html.Html {
+    let a = f.video.acceso
+    let opciones = html.Html.concat([
+        opcion("enlace", "Cualquiera con el enlace", a is .Enlace)
+        opcion("clave", "Quien tenga la clave", a is .Clave)
+        opcion("invitados", "Solo invitados, por su correo", a is .Invitados)
+    ])
+    let detalle = match a {
+        .Enlace => html.Html.empty()
+        .Clave => html"""
+        <div class="detalle"><button type="button" class="boton" data-clave="poner">Crear otra clave</button></div>
+        """
+        .Invitados => invitados(f)
+    }
+    html"""
+    <section class="acceso">
+    <form class="elegir-acceso" data-acceso="${nombre_acceso(a)}" autocomplete="off">
+    <fieldset><legend><h2>Quién puede verlo</h2></legend>$opciones</fieldset>
+    <button class="boton" disabled>Guardar</button>
+    </form>
+    <div class="clave-nueva" hidden>
+    <p>Esta es la clave. Cópiala ahora: no se vuelve a mostrar.</p>
+    <div class="fila"><output class="secreto"></output>${copiar("Copiar clave", "", "boton")}</div>
+    </div>
+    $detalle
+    </section>
+    """
+}
+
+priv fn nombre_acceso(a: nucleo.Acceso) -> str {
+    match a { .Enlace => "enlace", .Clave => "clave", .Invitados => "invitados" }
+}
+
+priv fn opcion(valor: str, texto: str, elegida: bool) -> html.Html {
+    html"""
+    <label class="opcion"><input type="radio" name="acceso" value="$valor" ${html.flag("checked", elegida)}><span>$texto</span></label>
+    """
+}
+
+priv fn invitados(f: Ficha) -> html.Html {
+    let aviso = if f.con_correo {
         html"""
-        <p>Solo lo ve quien tenga la clave.</p>
-        <div class="fila"><button type="button" class="boton" data-clave="poner">Crear otra clave</button><button type="button" class="boton" data-clave="quitar">Quitar la clave</button></div>
+        <label class="interruptor"><input type="checkbox" role="switch" name="avisar" checked><span>Avisarles por correo<small>Reciben el título y el enlace.</small></span></label>
         """
     } else {
         html"""
-        <p>Lo ve cualquiera que tenga el enlace.</p>
-        <button type="button" class="boton" data-clave="poner">Poner una clave</button>
+        <p class="falta-correo"><strong>Falta configurar el correo en el servidor.</strong> Puedes hacer la lista, pero hasta entonces los invitados no reciben ni el aviso ni el código para entrar.</p>
         """
     }
     html"""
-    <section class="clave">
-    <h2>Clave</h2>
-    <div class="clave-actual">$botones</div>
-    <div class="clave-nueva" hidden>
-    <p>Cópiala ahora. No se vuelve a mostrar.</p>
-    <div class="fila"><output class="secreto"></output>${copiar("Copiar clave", "", "boton")}</div>
+    <div class="detalle">
+    ${lista_invitados(f)}
+    <form class="invitar" autocomplete="off">
+    <label for="correos">Invitar a</label>
+    <textarea id="correos" name="correos" rows="3" placeholder="ana@example.com" autocapitalize="off" spellcheck="false" required aria-describedby="correos-ayuda correos-fallo"></textarea>
+    <p id="correos-ayuda" class="dato">Varios correos, uno por línea o separados por comas.</p>
+    $aviso
+    <button class="boton">Invitar</button>
+    <p id="correos-fallo" class="fallo" role="alert"></p>
+    </form>
     </div>
-    </section>
     """
+}
+
+priv fn lista_invitados(f: Ficha) -> html.Html {
+    if f.invitados.is_empty() {
+        return html"""
+        <p class="invitados">Todavía no hay invitados: solo lo ves tú.</p>
+        """
+    }
+    let filas = html.each(f.invitados) { i =>
+        let reenviar = if f.con_correo {
+            html"""
+            <button type="button" class="enlace" data-avisar="${i.n}" aria-label="Reenviar el aviso a ${i.correo}">Reenviar aviso</button>
+            """
+        } else {
+            html.Html.empty()
+        }
+        html"""
+        <li><strong>${i.correo}</strong><p class="dato">${visto_por(i, f.video)}</p><div class="fila">$reenviar<button type="button" class="enlace peligro" data-quitar="${i.n}" data-correo="${i.correo}" aria-label="Quitar a ${i.correo}">Quitar</button></div></li>
+        """
+    }
+    html"""
+    <ul class="invitados">$filas</ul>
+    """
+}
+
+priv fn visto_por(i: nucleo.Invitado, v: nucleo.Video) -> str {
+    let .Some(hora) = i.visto else { return "Todavía no ha entrado" }
+    let alcance = std.num.min(i.segundo * 1000, v.duracion_ms)
+    let hasta = if alcance == 0 { "Aún no lo ha reproducido" } else if llego_al_final(alcance, v.duracion_ms) { "Lo vio hasta el final" } else { "Lo vio hasta ${nucleo.reloj(alcance)}" }
+    "Entró el ${fecha(hora)}. $hasta."
 }
 
 priv fn boton_propio(v: nucleo.Video) -> html.Html {

@@ -8,22 +8,28 @@ priv const COMENTARIOS_HORA: u64 = 20
 /// Las visitas que se guardan de un video, y también las reacciones. Las demás se aceptan y no cuentan.
 priv const APUNTES_MAX: u64 = 2000
 
-priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, Intentos } fails { Negado, sql.Error, std.sys.IoError } {
+priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, Intentos, Pedidos } fails { Negado, sql.Error, std.sys.IoError } {
     if ruta is .Salud { return http.Response.text(200, "bien\n") }
     if ruta is .Estatico { return estatico(req)? }
     let v = video_pedido(req)?
-    if base.leer_huella(v.id)? is .Some(guardada) {
-        if ruta is .DarClave { return dar_clave(c, v.id, guardada, req)? }
-        if !trae_pase(c, req, v.id, guardada) {
-            if ruta is .Pagina | .Insertar { return pagina_html(200, paginas.pagina_clave(v.id)) }
-            fail Negado { estado: 401, texto: "Este video tiene clave." }
-        }
+    let puerta = base.puerta(v.id)?
+    match puerta {
+        .Clave(guardada) if ruta is .DarClave => return dar_clave(c, v.id, guardada, req)?
+        .Invitados if ruta is .PedirCodigo => return pedir_codigo(c, v.id, cuerpo<nucleo.PideCodigo>(req)?)
+        .Invitados if ruta is .Entrar => return entrar(c, v.id, cuerpo<nucleo.Entrada>(req)?)?
+        _ => {}
     }
+    let .Some(quien) = trae_pase(c, req, v.id, puerta)? else {
+        let invitados = puerta is .Invitados
+        if ruta is .Pagina | .Insertar { return pagina_html(200, if invitados { paginas.pagina_invitados(v.id) } else { paginas.pagina_clave(v.id) }) }
+        fail Negado { estado: 401, texto: if invitados { "Este video es solo para invitados." } else { "Este video tiene clave." } }
+    }
+    if quien != ALGUIEN && ruta is .Pagina | .Insertar && req.method() is .Get { let _ = base.ver_invitado(v.id, quien, 0, ahora())? }
     match ruta {
         .Pagina => return pagina_html(200, paginas.pagina_video(vista(v)?, c.origen))
         .Insertar => return pagina_html(200, paginas.pagina_insertar(vista(v)?, c.origen))
         .Estado => return http.Response.json(200, EstadoDe { estado: v.estado.clone() })
-        .DarClave => return hecho()
+        .DarClave | .PedirCodigo | .Entrar => return hecho()
         _ => {}
     }
     if !esta(v, .Listo) { fail Negado { estado: 409, texto: "El video todavía no está listo." } }
@@ -33,7 +39,7 @@ priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs
         .Subtitulos => http.Response.text(200, nucleo.vtt(base.frases(v.id)?)).with_content_type("text/vtt; charset=utf-8")
         .Comentar => comentar(v, cuerpo<nucleo.ComentarioNuevo>(req)?)?
         .Reaccionar => reaccionar(v, cuerpo<nucleo.ReaccionNueva>(req)?)?
-        _ => visitar(v, cuerpo<nucleo.VisitaNueva>(req)?)?
+        _ => visitar(v, quien, cuerpo<nucleo.VisitaNueva>(req)?)?
     }
 }
 
@@ -67,7 +73,7 @@ priv fn dar_clave(c: Config, id: str, guardada: str, req: http.Request) -> http.
         Intentos.fallar(id, ahora())
         fail Negado { estado: 403, texto: "Esa no es la clave." }
     }
-    con_pase(hecho(), c, id, guardada)
+    con_pase(hecho(), c, id, .Clave(guardada.clone()), ALGUIEN)
 }
 
 /// Entero sale con `SizedEmpty`: la respuesta dice cuánto mide y `entrega` manda los bytes.
@@ -126,8 +132,9 @@ priv fn reaccionar(v: nucleo.Video, r: nucleo.ReaccionNueva) -> http.Response ne
     hecho()
 }
 
-priv fn visitar(v: nucleo.Video, n: nucleo.VisitaNueva) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+priv fn visitar(v: nucleo.Video, quien: i64, n: nucleo.VisitaNueva) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
     if n.sesion.is_empty() || n.sesion.len() > 64 { fail invalido("Falta la sesión.") }
+    if quien != ALGUIEN { let _ = base.ver_invitado(v.id, quien, dentro(v, n.segundo), ahora())? }
     if v.visitas >= APUNTES_MAX { return hecho() }
     base.visitar(v.id, nucleo.VisitaNueva { sesion: n.sesion.clone(), segundo: dentro(v, n.segundo) }, ahora())?
     hecho()

@@ -12,6 +12,7 @@ pub fn estatico(archivo: str) -> Option<Estatico> {
         "reproductor.js" => js(REPRODUCTOR_JS),
         "video.js" => js(VIDEO_JS),
         "clave.js" => js(CLAVE_JS),
+        "invitados.js" => js(INVITADOS_JS),
         "biblioteca.js" => js(BIBLIOTECA_JS),
         "ajustes.js" => js(AJUSTES_JS),
         _ => .None,

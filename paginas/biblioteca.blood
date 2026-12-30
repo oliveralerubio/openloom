@@ -103,12 +103,10 @@ priv fn tarjeta(v: nucleo.Video, base: str, ahora: i64) -> html.Html {
         <span class="estado ${estado.nombre()}">${nombre_estado(estado)}</span>
         """
     }
-    let candado = if v.con_clave {
-        html"""
-        <span class="con-clave" title="Con clave">${icono("candado")}<span class="oculto">Con clave</span></span>
-        """
-    } else {
-        html.Html.empty()
+    let candado = match v.acceso {
+        .Enlace => html.Html.empty()
+        .Clave => cerrado("candado", "Con clave")
+        .Invitados => cerrado("gente", "Solo invitados")
     }
     html"""
     <li class="video" data-id="$id" data-estado="${estado.nombre()}">
@@ -122,6 +120,12 @@ priv fn tarjeta(v: nucleo.Video, base: str, ahora: i64) -> html.Html {
     <button type="button" class="enlace peligro" data-borrar="$id" data-titulo="$titulo" aria-label="Borrar $titulo">Borrar</button>
     </div>
     </li>
+    """
+}
+
+priv fn cerrado(dibujo: str, texto: str) -> html.Html {
+    html"""
+    <span class="cerrado" title="$texto">${icono(dibujo)}<span class="oculto">$texto</span></span>
     """
 }
 

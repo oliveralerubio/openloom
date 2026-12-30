@@ -30,19 +30,44 @@ priv fn acierta(clave: str, guardada: str) -> bool {
     std.crypto.ct_eq(huella(clave, guardada.split(".")[0]), guardada)
 }
 
-/// Depende de la huella: cambiar o quitar la clave del video deja sin valor las que ya se dieron.
-priv fn pase(c: Config, id: str, guardada: str) -> str {
-    std.enc.hex_str(std.crypto.hmac_sha256(c.clave, "$id $guardada"))
+/// Lo que vive un pase de invitado, también en el servidor.
+priv const PASE_S: i64 = 2_592_000
+
+/// Quien pasa sin ser un invitado: tiene la clave, el video está abierto o es la dueña.
+priv const ALGUIEN: i64 = 0
+
+/// Con clave depende de la huella: cambiarla o quitarla deja sin valor los que ya se dieron. El de un
+/// invitado lleva su invitación y hasta cuándo vale, firmadas.
+priv fn pase(c: Config, id: str, p: base.Puerta, n: i64, vence: i64) -> str {
+    match p {
+        .Abierta => ""
+        .Clave(guardada) => firma(c, "$id $guardada")
+        .Invitados => "$n.$vence.${firma(c, "invitado $id $n $vence")}"
+    }
 }
 
-priv fn trae_pase(c: Config, req: http.Request, id: str, guardada: str) -> bool {
+priv fn firma(c: Config, que: str) -> str { std.enc.hex_str(std.crypto.hmac_sha256(c.clave, que)) }
+
+/// Quién trae el pase, o `None` si no vale.
+priv fn trae_pase(c: Config, req: http.Request, id: str, p: base.Puerta) -> Option<i64> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let dado = http.Cookie.get(req.header("cookie") ?? "", "openloom") ?? ""
-    std.crypto.ct_eq(dado, pase(c, id, guardada))
+    let (n, vence) = match p {
+        .Abierta => return .Some(ALGUIEN)
+        .Clave(_) => (ALGUIEN, 0i64)
+        .Invitados => {
+            let partes = dado.split(".")
+            if partes.len() != 3 { return .None }
+            (std.num.parse_i64(partes[0]) ?? -1, std.num.parse_i64(partes[1]) ?? 0)
+        }
+    }
+    if !std.crypto.ct_eq(dado, pase(c, id, p, n, vence)) { return .None }
+    if p is .Invitados && (vence <= ahora() || (n != ALGUIEN && !base.es_invitado(id, n)?)) { return .None }
+    .Some(n)
 }
 
-priv fn con_pase(move r: http.Response, c: Config, id: str, guardada: str) -> http.Response {
-    let opciones = http.CookieOptions { path: "/$id", max_age: .Some(nucleo.CADUCA_S.to_u64()) }
-    r.with_added_header("Set-Cookie", http.Cookie.format("openloom", pase(c, id, guardada), opciones) ?? "")
+priv fn con_pase(move r: http.Response, c: Config, id: str, p: base.Puerta, n: i64) -> http.Response needs { std.sys.Clock } {
+    let opciones = http.CookieOptions { path: "/$id", max_age: .Some(PASE_S.to_u64()) }
+    r.with_added_header("Set-Cookie", http.Cookie.format("openloom", pase(c, id, p, n, ahora() + PASE_S), opciones) ?? "")
 }
 
 pub const INTENTOS_HORA: u64 = 10

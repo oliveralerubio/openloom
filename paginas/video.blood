@@ -10,8 +10,8 @@ pub struct Vista {
     pub reacciones: Vec<nucleo.Reaccion>,
 }
 
-/// `GET /{id}`, en cualquier estado. `base` es el origen público sin barra final. Si el video tiene
-/// clave, solo se entrega a quien ya la dio.
+/// `GET /{id}`, en cualquier estado. `base` es el origen público sin barra final. Si el video está
+/// cerrado, solo se entrega a quien ya pasó.
 pub fn pagina_video(v: Vista, base: str) -> str {
     let cuerpo = if estado_de(v.video) is .Listo { video_listo(v, base) } else { video_en_espera(v.video) }
     documento(Cabeza {
@@ -69,6 +69,45 @@ pub fn pagina_clave(id: str) -> str {
     }, cuerpo)
 }
 
+/// Pide el correo y luego el código, en `/{id}` y en `/{id}/insertar`. No dice si alguien está invitado.
+pub fn pagina_invitados(id: str) -> str {
+    let titulo = titulo_cerrado(.Invitados)
+    let cuerpo = html"""
+        <main class="hoja">
+        ${icono("gente")}
+        <h1>Este video es solo para invitados</h1>
+        <div class="pasos" data-id="$id">
+        <form class="paso pedir-codigo" novalidate>
+        <p id="correo-ayuda">Escribe el correo con el que te invitaron y te mandamos un código para entrar.</p>
+        <label for="correo">Tu correo</label>
+        <input id="correo" name="correo" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required autofocus aria-describedby="correo-ayuda correo-fallo">
+        <p id="correo-fallo" class="fallo" role="alert"></p>
+        <button class="boton principal">Recibir el código</button>
+        </form>
+        <form class="paso dar-codigo" autocomplete="off" novalidate inert>
+        <p id="codigo-ayuda">Si está en la lista de invitados, el código ya va en camino a <strong class="a-quien"></strong></p>
+        <label for="codigo">Código de 6 cifras</label>
+        <input id="codigo" class="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required aria-describedby="codigo-ayuda codigo-fallo">
+        <p id="codigo-fallo" class="fallo" role="alert"></p>
+        <button class="boton principal">Ver el video</button>
+        <div class="fila"><button type="button" class="enlace" data-otro="codigo">Pedir otro código</button><button type="button" class="enlace" data-otro="correo">Cambiar el correo</button></div>
+        </form>
+        </div>
+        </main>
+        """
+    documento(Cabeza {
+        titulo: titulo,
+        clase: "pagina-hoja",
+        guion: "invitados.js",
+        vista_previa: html"""
+        <meta property="og:title" content="$titulo">
+        """,
+    }, cuerpo)
+}
+
+/// Lo único que cuenta el enlace de un video cerrado.
+priv fn titulo_cerrado(a: nucleo.Acceso) -> str { if a is .Invitados { "Video solo para invitados" } else { "Video con clave" } }
+
 /// La misma para lo que nunca existió, lo caducado y lo borrado.
 pub fn pagina_no_existe() -> str {
     documento(Cabeza { titulo: "Aquí no hay ningún video", clase: "pagina-hoja" }, html"""
@@ -80,9 +119,9 @@ pub fn pagina_no_existe() -> str {
 }
 
 priv fn vista_previa(v: nucleo.Video, base: str) -> html.Html {
-    if v.con_clave {
+    if !(v.acceso is .Enlace) {
         return html"""
-        <meta property="og:title" content="Video con clave">
+        <meta property="og:title" content="${titulo_cerrado(v.acceso)}">
         """
     }
     let id = v.id

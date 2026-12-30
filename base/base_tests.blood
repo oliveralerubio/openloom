@@ -20,7 +20,7 @@ priv fn ids(espacio: Option<str>, buscar: str) -> str needs { sql.Db } fails { s
 }
 
 priv fn sin_cambios() -> nucleo.Cambios {
-    nucleo.Cambios { titulo: .None, espacio: .None, conservar: .None, comentarios_abiertos: .None, boton_texto: .None, boton_enlace: .None }
+    nucleo.Cambios { titulo: .None, espacio: .None, conservar: .None, comentarios_abiertos: .None, boton_texto: .None, boton_enlace: .None, solo_invitados: .None }
 }
 
 priv fn frase(desde_ms: u64, hasta_ms: u64, texto: str) -> nucleo.Frase {
@@ -48,7 +48,7 @@ test "un video recién creado graba, caduca y no tiene clave" {
         assert video(A)? == nucleo.Video {
             id: A, titulo: "Hola", titulo_propio: false, espacio: "personal", estado: "grabando"
             creado: HOY, caduca: .Some(HOY + nucleo.CADUCA_S), bytes: 0, duracion_ms: 0, ancho: 0, alto: 0
-            con_clave: false, comentarios_abiertos: true, resumen: "", boton_texto: "", boton_enlace: "", visitas: 0
+            acceso: .Enlace, comentarios_abiertos: true, resumen: "", boton_texto: "", boton_enlace: "", visitas: 0
         }
         assert leer(B)?.is_none()
         assert (try nuevo(A, "Otro", "personal", HOY)) is .Err(.UniqueViolation)
@@ -130,16 +130,33 @@ test "la lista va de nuevo a viejo y filtra por espacio, título y lo dicho" {
     }
 }
 
-test "la huella se guarda aparte y el video solo dice que tiene clave" {
+test "un video está abierto, tiene clave o es de invitados, nunca dos cosas" {
     provide { Prueba } {
         nuevo(A, "a", "personal", HOY)?
-        assert leer_huella(A)?.is_none()
-        poner_huella(A, .Some("huella-secreta"))?
-        assert video(A)?.con_clave && leer_huella(A)? == .Some("huella-secreta")
-        assert !std.json.encode(video(A)?).contains("huella-secreta")
-        poner_huella(A, .None)?
-        assert !video(A)?.con_clave && leer_huella(A)?.is_none()
+        assert puerta(A)? is .Abierta
+        poner_huella(A, "sal.huella")?
+        assert video(A)?.acceso is .Clave && puerta(A)? is .Clave("sal.huella")
+        assert !std.json.encode(video(A)?).contains("sal.huella")
+        solo_invitados(A, false)?
+        assert puerta(A)? is .Clave(_)
+        solo_invitados(A, true)?
+        assert video(A)?.acceso is .Invitados && puerta(A)? is .Invitados
+        cambiar(A, nucleo.Cambios { titulo: .Some("b"), ..sin_cambios() }, HOY)?
+        quitar_huella(A)?
+        assert puerta(A)? is .Invitados
+        poner_huella(A, "sal.otra")?
+        assert puerta(A)? is .Clave("sal.otra")
+        quitar_huella(A)?
+        assert video(A)?.acceso is .Enlace
+        solo_invitados(A, true)?
+        solo_invitados(A, false)?
+        assert puerta(A)? is .Abierta
+        assert no_existe(try puerta(B)) && no_existe(try quitar_huella(B))
     }
+}
+
+priv fn solo_invitados(id: str, si: bool) needs { sql.Db } fails { sql.Error } {
+    cambiar(id, nucleo.Cambios { solo_invitados: .Some(si), ..sin_cambios() }, HOY)?
 }
 
 test "el texto se sustituye entero y no pisa un título propio" {
@@ -243,7 +260,7 @@ test "cambiar algo de un video que no existe falla sin dejar nada" {
     provide { Prueba } {
         let m = Medidas { bytes: 1, duracion_ms: 1, ancho: 1, alto: 1 }
         assert no_existe(try poner_estado(A, .Listo)) && no_existe(try recibir(A, 1)) && no_existe(try terminar(A, m))
-        assert no_existe(try cambiar(A, sin_cambios(), HOY)) && no_existe(try poner_huella(A, .None)) && no_existe(try borrar(A))
+        assert no_existe(try cambiar(A, sin_cambios(), HOY)) && no_existe(try quitar_huella(A)) && no_existe(try borrar(A))
         assert no_existe(try poner_texto(A, texto([frase(0, 1, "x")], ""))) && frases(A)?.is_empty()
         assert no_existe(try recortar(A, nucleo.Recorte { desde: 0, hasta: 1 }, m))
         assert (try comentar(A, comentario("c", 1), HOY)) is .Err(.ForeignKeyViolation)

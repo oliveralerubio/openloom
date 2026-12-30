@@ -27,7 +27,7 @@ for (const formulario of $$(".cambios")) {
   });
 }
 
-for (const interruptor of $$(".interruptor input")) {
+for (const interruptor of $$(".interruptor [name=conservar], .interruptor [name=comentarios_abiertos]")) {
   interruptor.addEventListener("change", async () => {
     const hecho = await intentar(interruptor, () => pedir("PATCH", ruta, { [interruptor.name]: interruptor.checked }));
     if (!hecho) {
@@ -46,7 +46,8 @@ document.addEventListener("click", async (e) => {
   if (!boton) return;
   if (boton.dataset.ir) reproductor?.ir(Number(boton.dataset.ir));
   if (boton.dataset.clave === "poner") ponerClave(boton);
-  if (boton.dataset.clave === "quitar") quitarClave(boton);
+  if (boton.dataset.avisar) reenviarAviso(boton);
+  if (boton.dataset.quitar) quitarInvitado(boton);
   if (boton.dataset.borrar) borrarVideo(boton);
   if (boton.dataset.borrarComentario) borrarComentario(boton);
 });
@@ -57,15 +58,86 @@ function ponerClave(boton) {
     $(".secreto").textContent = clave;
     const copia = $(".clave-nueva .copiar");
     copia.dataset.copiar = clave;
-    $(".clave-actual").hidden = true;
+    if ($(".detalle")) $(".detalle").hidden = true;
     $(".clave-nueva").hidden = false;
     copia.focus();
   });
 }
 
-async function quitarClave(boton) {
-  const si = await confirmar({ titulo: "¿Quitar la clave?", texto: "Lo verá cualquiera que tenga el enlace.", si: "Quitar" });
-  if (si) intentar(boton, async () => { await pedir("DELETE", `${ruta}/clave`); location.reload(); });
+const elegir = $(".elegir-acceso");
+const guardarAcceso = $("button", elegir);
+const elegido = () => elegir.elements.acceso.value;
+elegir.addEventListener("change", () => { guardarAcceso.disabled = elegido() === elegir.dataset.acceso; });
+elegir.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const [antes, ahora] = [elegir.dataset.acceso, elegido()];
+  if (antes === ahora) return;
+  if (ahora === "clave") {
+    if (await ponerClave(guardarAcceso)) {
+      elegir.dataset.acceso = ahora;
+      guardarAcceso.disabled = true;
+    }
+    return;
+  }
+  if (ahora === "enlace") {
+    const si = await confirmar({ titulo: "¿Abrirlo a cualquiera?", texto: "Lo verá cualquiera que tenga el enlace.", si: "Abrir" });
+    if (!si) return;
+  }
+  intentar(guardarAcceso, async () => {
+    if (ahora === "enlace" && antes === "clave") await pedir("DELETE", `${ruta}/clave`);
+    else await pedir("PATCH", ruta, { solo_invitados: ahora === "invitados" });
+    location.reload();
+  });
+});
+
+async function refrescarInvitados() {
+  const respuesta = await fetch(location.href);
+  const pagina = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+  $(".invitados").replaceWith($(".invitados", pagina));
+}
+
+const invitar = $(".invitar");
+invitar?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { correos, avisar: conAviso } = invitar.elements;
+  const fallo = $(".fallo", invitar);
+  const boton = $("button", invitar);
+  fallo.textContent = "";
+  boton.disabled = true;
+  try {
+    const hecha = await pedir("POST", `${ruta}/invitados`, {
+      correos: correos.value.split(/[\s,;]+/).filter(Boolean),
+      avisar: Boolean(conAviso?.checked),
+    });
+    correos.value = "";
+    fallo.textContent = hecha.sin_aviso && (hecha.avisados ? `Solo salieron ${hecha.avisados} avisos. ${hecha.sin_aviso}` : hecha.sin_aviso);
+    avisar(hecha.nuevos === 0 ? "Ya estaban invitados" : hecha.nuevos === 1 ? "1 invitado más" : `${hecha.nuevos} invitados más`);
+    await refrescarInvitados();
+  } catch (error) {
+    fallo.textContent = error.message;
+    correos.focus();
+  } finally {
+    boton.disabled = false;
+  }
+});
+
+function reenviarAviso(boton) {
+  intentar(boton, async () => {
+    await pedir("POST", `${ruta}/invitados/${boton.dataset.avisar}/aviso`);
+    avisar("Aviso reenviado");
+  });
+}
+
+async function quitarInvitado(boton) {
+  const { correo, quitar } = boton.dataset;
+  const si = await confirmar({ titulo: `¿Quitar a ${correo}?`, texto: "Dejará de poder ver el video al momento.", si: "Quitar" });
+  if (!si) return;
+  intentar(boton, async () => {
+    await pedir("DELETE", `${ruta}/invitados/${quitar}`);
+    await refrescarInvitados();
+    $("#correos").focus();
+    avisar("Invitado quitado");
+  });
 }
 
 async function borrarVideo(boton) {

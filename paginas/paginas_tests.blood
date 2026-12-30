@@ -9,7 +9,7 @@ priv fn un_video() -> nucleo.Video {
     nucleo.Video {
         id: ID, titulo: "Cómo pagar", titulo_propio: true, espacio: "personal", estado: "listo",
         creado: AHORA, caduca: .Some(AHORA + 864_000), bytes: 1000, duracion_ms: 65_500, ancho: 1280, alto: 720,
-        con_clave: false, comentarios_abiertos: true, resumen: "Los tres pasos", boton_texto: "", boton_enlace: "", visitas: 3,
+        acceso: .Enlace, comentarios_abiertos: true, resumen: "Los tres pasos", boton_texto: "", boton_enlace: "", visitas: 3,
     }
 }
 
@@ -27,7 +27,7 @@ priv fn una_ficha(move v: nucleo.Video) -> Ficha {
     let vista = una_vista(move v)
     Ficha {
         video: vista.video.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(),
-        visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: ["personal", "trabajo"],
+        visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: ["personal", "trabajo"], invitados: [], con_correo: true,
     }
 }
 
@@ -55,12 +55,13 @@ test "ningún texto de fuera se convierte en etiquetas" {
         comentarios: [nucleo.Comentario { n: 1, autor: MALO, texto: MALO, segundo: 1, creado: AHORA }],
         reacciones: [nucleo.Reaccion { emoji: MALO, segundo: 1, veces: 1 }],
     }
-    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: [MALO] }
+    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: [MALO], invitados: [nucleo.Invitado { n: 1, correo: MALO, visto: .None, segundo: 0 }], con_correo: true }
     let estante = Estante { videos: [v.clone()], espacios: [MALO], espacio: MALO, buscar: MALO }
     let vacio = Estante { videos: [], espacios: [MALO], espacio: MALO, buscar: MALO }
     let paginas_malas: Vec<str> = [
         pagina_video(vista, BASE), pagina_insertar(vista, BASE), pagina_ajustes(ficha, BASE, AHORA),
-        pagina_biblioteca(estante, BASE, AHORA), pagina_biblioteca(vacio, BASE, AHORA), pagina_clave(MALO),
+        pagina_biblioteca(estante, BASE, AHORA), pagina_biblioteca(vacio, BASE, AHORA), pagina_clave(MALO), pagina_invitados(MALO),
+        carta_invitacion(MALO, MALO, BASE).html, carta_codigo(MALO).html,
     ]
     for p in paginas_malas {
         assert p.ends_with("</html>")
@@ -71,7 +72,7 @@ test "ningún texto de fuera se convierte en etiquetas" {
 
 test "ninguna página necesita permisos que la CSP niega" {
     let paginas_todas: Vec<str> = [
-        pagina_video(una_vista(un_video()), BASE), pagina_insertar(una_vista(un_video()), BASE), pagina_clave(ID), pagina_no_existe(),
+        pagina_video(una_vista(un_video()), BASE), pagina_insertar(una_vista(un_video()), BASE), pagina_clave(ID), pagina_invitados(ID), pagina_no_existe(),
         pagina_biblioteca(un_estante([un_video()]), BASE, AHORA), pagina_ajustes(una_ficha(un_video()), BASE, AHORA),
     ]
     for p in paginas_todas {
@@ -92,7 +93,7 @@ test "la página de la clave no cuenta nada del video" {
 }
 
 test "con clave la vista previa no lleva título, resumen ni imagen" {
-    let v = nucleo.Video { con_clave: true, ..un_video() }
+    let v = nucleo.Video { acceso: .Clave, ..un_video() }
     let previa = vista_previa(v, BASE)
     assert previa.as_str().contains("Video con clave")
     assert !previa.as_str().contains("Cómo pagar")
@@ -172,7 +173,7 @@ test "fechas y plazos en español" {
 }
 
 test "los archivos estáticos salen por su nombre" {
-    for nombre in ["comun.js", "reproductor.js", "video.js", "clave.js", "biblioteca.js", "ajustes.js"] {
+    for nombre in ["comun.js", "reproductor.js", "video.js", "clave.js", "invitados.js", "biblioteca.js", "ajustes.js"] {
         let .Some(a) = estatico(nombre) else { fail std.NotFound {} }
         assert a.tipo == "text/javascript; charset=utf-8"
         assert a.bytes.len() > 100

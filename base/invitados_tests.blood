@@ -1,0 +1,122 @@
+namespace base
+
+priv const ANA: str = "ana@example.com"
+priv const EVA: str = "eva@example.com"
+
+priv fn con_invitados(correos: Vec<str>) -> Vec<nucleo.Invitado> needs { sql.Db } fails { sql.Error, NoCaben } {
+    nuevo(A, "a", "personal", HOY)?
+    invitar(A, correos)?
+}
+
+test "la versión 2 con datos pasa a la 3 sin perder nada" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let _ = sql.migrate([
+            sql.Migration { version: 1, name: "inicio", up: VERSION_1 }
+            sql.Migration { version: 2, name: "recortes", up: VERSION_2 }
+        ])?
+        for v in [(A, Option<str>.None), (B, .Some("sal.huella"))] {
+            let _ = sql"INSERT INTO video(id, titulo, titulo_liso, espacio, estado, creado, caduca, huella)
+                VALUES(${v.0}, 'Hola', 'hola', 'personal', 'listo', $HOY, ${HOY + 5}, ${v.1})".exec()?
+        }
+        let _ = sql"INSERT INTO visita(video, sesion, creada, segundo) VALUES($A, 's', $HOY, 7)".exec()?
+        for vuelta in 0..2 {
+            assert migrar()? == (if vuelta == 0 { 1u64 } else { 0 })
+            assert video(A)?.acceso is .Enlace && video(A)?.visitas == 1 && video(A)?.titulo == "Hola"
+            assert video(B)?.acceso is .Clave && puerta(B)? is .Clave("sal.huella")
+        }
+        assert invitar(B, [ANA])?.len() == 1
+        // Así decide quién pasa un servidor de la versión 2: tiene que verlo cerrado.
+        solo_invitados(A, true)?
+        assert sql"SELECT huella IS NOT NULL FROM video WHERE id = $A".scalar<bool>()?
+    }
+}
+
+test "invitar añade solo a los que faltan y volver a invitar es otra invitación" {
+    provide { Prueba } {
+        let primeros = con_invitados([ANA, EVA, ANA])?
+        assert [i.correo.clone() for i in primeros] == [ANA, EVA]
+        assert invitar(A, [ANA, "luz@example.com"])?.len() == 1
+        assert invitados(A)?.len() == 3
+        nuevo(B, "b", "personal", HOY)?
+        assert no_existe(try quitar_invitado(B, primeros[0].n))
+        quitar_invitado(A, primeros[0].n)?
+        assert !es_invitado(A, primeros[0].n)? && !ver_invitado(A, primeros[0].n, 1, HOY)?
+        let otra = invitar(A, [ANA])?[0].n
+        assert otra != primeros[0].n && es_invitado(A, otra)? && !es_invitado(B, otra)?
+        borrar(A)?
+        assert !es_invitado(A, otra)?
+    }
+}
+
+test "no caben más de cincuenta y no se añade a medias" {
+    provide { Prueba } {
+        assert con_invitados(["i$i@example.com" for i in 0..49])?.len() == 49
+        let cupieron = try { !invitar(A, [ANA, EVA])?.is_empty() } catch { NoCaben { .. } => false, e => fail e }
+        assert !cupieron
+        assert invitados(A)?.len() == 49
+        assert invitar(A, [ANA, "i0@example.com"])?.len() == 1
+    }
+}
+
+test "un código entra una vez, antes de diez minutos y solo el último" {
+    provide { Prueba } {
+        let n = con_invitados([ANA, EVA])?[0].n
+        assert !poner_codigo(A, "otra@example.com", "h1", HOY)?
+        assert poner_codigo(A, ANA, "h1", HOY)?
+        assert gastar_codigo(A, EVA, "h1", HOY)?.is_none()
+        assert gastar_codigo(A, "otra@example.com", "h1", HOY)?.is_none()
+        assert poner_codigo(A, ANA, "h2", HOY + 1)?
+        assert gastar_codigo(A, ANA, "h1", HOY + 2)?.is_none()
+        assert gastar_codigo(A, ANA, "h2", HOY + 2)? == .Some(n)
+        assert gastar_codigo(A, ANA, "h2", HOY + 2)?.is_none()
+        assert invitados(A)?[0].visto == .Some(HOY + 2)
+        assert poner_codigo(A, ANA, "h3", HOY + 10)?
+        assert gastar_codigo(A, ANA, "h3", HOY + 10 + nucleo.CODIGO_S)?.is_none()
+        assert gastar_codigo(A, ANA, "h3", HOY + 9 + nucleo.CODIGO_S)? == .Some(n)
+    }
+}
+
+test "cinco fallos matan el código de esa persona y de nadie más" {
+    provide { Prueba } {
+        let _ = con_invitados([ANA, EVA])?
+        assert poner_codigo(A, ANA, "h1", HOY)? && poner_codigo(A, EVA, "h2", HOY)?
+        for _ in 0..nucleo.CODIGO_FALLOS { assert gastar_codigo(A, ANA, "no", HOY)?.is_none() }
+        assert gastar_codigo(A, ANA, "h1", HOY)?.is_none()
+        assert gastar_codigo(A, EVA, "h2", HOY)?.is_some()
+        assert poner_codigo(A, ANA, "h3", HOY)?
+        assert gastar_codigo(A, ANA, "h3", HOY)?.is_some()
+    }
+}
+
+test "pasados cinco códigos en una hora no hay otro, y el último sigue valiendo" {
+    provide { Prueba } {
+        let _ = con_invitados([ANA, EVA])?
+        for i in 0..5i64 { assert poner_codigo(A, ANA, "h$i", HOY + i)? }
+        for _ in 0..100 { assert !poner_codigo(A, ANA, "de más", HOY + 60)? }
+        assert poner_codigo(A, EVA, "e", HOY + 60)?
+        assert gastar_codigo(A, ANA, "h4", HOY + 61)?.is_some()
+        assert poner_codigo(A, ANA, "h5", HOY + 3600)?
+    }
+}
+
+test "los avisos dejan sitio para los códigos y el día tiene un tope" {
+    provide { Prueba } {
+        let _ = con_invitados(["i$i@example.com" for i in 0..50])?
+        for _ in 0..nucleo.AVISOS_DIA { assert apuntar_aviso(HOY)? }
+        assert !apuntar_aviso(HOY)?
+        for i in 0..30 { assert poner_codigo(A, "i$i@example.com", "h", HOY)? }
+        assert !poner_codigo(A, "i40@example.com", "h", HOY)?
+        assert !apuntar_aviso(HOY + 86_399)?
+        assert apuntar_aviso(HOY + 86_400)?
+    }
+}
+
+test "recortar mueve también hasta dónde vio cada invitado" {
+    provide { Prueba } {
+        let n = con_invitados([ANA])?[0].n
+        assert ver_invitado(A, n, 30, HOY)? && ver_invitado(A, n, 4, HOY + 5)?
+        assert invitados(A)?[0].segundo == 30 && invitados(A)?[0].visto == .Some(HOY + 5)
+        recortar(A, nucleo.Recorte { desde: 5, hasta: 20 }, Medidas { bytes: 1, duracion_ms: 15_000, ancho: 1, alto: 1 })?
+        assert invitados(A)?[0].segundo == 15
+    }
+}
