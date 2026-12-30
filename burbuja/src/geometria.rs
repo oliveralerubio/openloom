@@ -143,6 +143,7 @@ fn acotar_diametro(diametro: f64, zona: Rect) -> f64 {
 pub enum Lado {
     Debajo,
     Encima,
+    Costado,
     /// Se graba con la zona: no hay sitio fuera.
     Dentro,
 }
@@ -164,6 +165,8 @@ pub struct Sitio {
 /// Siempre hay sitio para la barra: fuera de la zona si cabe, aunque sea compacta y pegada a ella,
 /// y si no, dentro.
 pub fn colocar_barra(zona: Rect, monitor: Rect, normal: Talla, compacta: Talla) -> Sitio {
+    let abajo = (zona.abajo() - HUECO_BARRA).min(monitor.abajo()) - normal.alto;
+    let abajo = abajo.max(monitor.y);
     let fuera = |talla: Talla, hueco: i32, compacta: bool| {
         let debajo = zona.abajo() + hueco;
         let encima = zona.y - hueco - talla.alto;
@@ -182,13 +185,31 @@ pub fn colocar_barra(zona: Rect, monitor: Rect, normal: Talla, compacta: Talla) 
             y,
         })
     };
+    let al_lado = || {
+        let derecha = zona.derecha() + HUECO_BARRA;
+        let izquierda = zona.x - HUECO_BARRA - normal.ancho;
+        let x = if derecha + normal.ancho <= monitor.derecha() {
+            derecha
+        } else if izquierda >= monitor.x {
+            izquierda
+        } else {
+            return None;
+        };
+        Some(Sitio {
+            lado: Lado::Costado,
+            compacta: false,
+            x,
+            y: abajo,
+        })
+    };
     fuera(normal, HUECO_BARRA, false)
         .or_else(|| fuera(compacta, 0, true))
+        .or_else(al_lado)
         .unwrap_or_else(|| Sitio {
             lado: Lado::Dentro,
             compacta: false,
             x: centrar(zona, monitor, normal.ancho),
-            y: (zona.abajo() - HUECO_BARRA - normal.alto).max(monitor.y),
+            y: abajo,
         })
 }
 
@@ -319,6 +340,11 @@ mod pruebas {
         assert_eq!(coloca("100x100+2460+0"), (Lado::Debajo, false, 2260, 112));
         // Una ventana a todo lo que deja la barra de Omarchy.
         assert_eq!(coloca("2540x1400+10+30"), (Lado::Encima, true, 1160, 0));
+        assert_eq!(coloca("1280x1440+0+0"), (Lado::Costado, false, 1292, 1380));
+        assert_eq!(
+            coloca("1280x1440+1280+0"),
+            (Lado::Costado, false, 968, 1380)
+        );
         assert_eq!(coloca("2560x1440+0+0"), (Lado::Dentro, false, 1130, 1380));
     }
 

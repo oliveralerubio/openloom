@@ -684,7 +684,7 @@ impl Barra {
         let cabe_pista = match lado {
             Lado::Debajo => area.abajo() - (y + alto) >= ALTO_PISTA,
             Lado::Encima => y - area.y >= ALTO_PISTA,
-            Lado::Dentro => false,
+            Lado::Costado | Lado::Dentro => false,
         };
         if cabe_pista {
             poner_pistas(
@@ -785,7 +785,7 @@ fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 5]) {
         .can_target(false)
         .position(match lado {
             Lado::Debajo => gtk::PositionType::Bottom,
-            Lado::Encima | Lado::Dentro => gtk::PositionType::Top,
+            _ => gtk::PositionType::Top,
         })
         .child(&texto)
         .build();
@@ -793,7 +793,7 @@ fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 5]) {
         0,
         match lado {
             Lado::Debajo => HUECO_PISTA,
-            Lado::Encima | Lado::Dentro => -HUECO_PISTA,
+            _ => -HUECO_PISTA,
         },
     );
     pista.set_parent(caja);
