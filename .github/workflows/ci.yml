@@ -51,4 +51,6 @@ jobs:
           casa=$(getent passwd "$(id -u)" | cut -d: -f6)
           echo "$casa/.cargo/bin" >> "$GITHUB_PATH"
           echo "RUSTUP_HOME=$casa/.rustup" >> "$GITHUB_ENV"
+          # Anula el sccache de la configuración de cargo del equipo: tampoco está en el PATH.
+          echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
       - run: ./construir prueba burbuja
