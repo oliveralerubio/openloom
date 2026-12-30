@@ -46,11 +46,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      # El Rust del equipo no está en el PATH del runner.
+      # El Rust del equipo, y el sccache y el mold que pide su configuración de cargo.
       - run: |
           casa=$(getent passwd "$(id -u)" | cut -d: -f6)
-          echo "$casa/.cargo/bin" >> "$GITHUB_PATH"
+          printf '%s\n' "$casa/.local/share/mise/shims" "$casa/.cargo/bin" >> "$GITHUB_PATH"
           echo "RUSTUP_HOME=$casa/.rustup" >> "$GITHUB_ENV"
-          # Anula el sccache de la configuración de cargo del equipo: tampoco está en el PATH.
-          echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
       - run: ./construir prueba burbuja
