@@ -8,9 +8,17 @@ pub service Pedidos {
     fn sacar() -> Vec<(str, str)>
 }
 
+/// Los que caben en una vuelta: 100 por segundo. Repetir uno que ya espera no ocupa sitio.
+priv const PEDIDOS_MAX: u64 = 20
+
 pub layer Pedidos.Memoria: Pedidos {
     let todos: Shared<Mutex<Vec<(str, str)>>> = std.sync.Shared.new_mutex<Vec<(str, str)>>([])
-    fn poner(id: str, correo: str) { std.sync.Shared.with_mutex(todos) { mut t => t.push((id.clone(), correo.clone())) } }
+    fn poner(id: str, correo: str) {
+        std.sync.Shared.with_mutex(todos) { mut t =>
+            let pedido = (id.clone(), correo.clone())
+            if t.len() < PEDIDOS_MAX && !t.contains(pedido) { t.push(pedido) }
+        }
+    }
     fn sacar() -> Vec<(str, str)> { std.sync.Shared.with_mutex(todos) { mut t => std.mem.take(mut t) } }
 }
 
@@ -98,7 +106,8 @@ priv fn escribir_para_el_grupo(ruta: str, texto: str) needs { std.sys.Fs } fails
 @derive(Copy)
 priv enum Clase { Codigo, Aviso }
 
-/// Se escribe aparte y se renombra: quien reparte nunca ve un mensaje a medias. El nombre pone los
+/// Se escribe fuera de la bandeja, donde quien reparte no llega, y se renombra: nunca ve un mensaje a
+/// medias. El nombre pone los
 /// códigos antes que los avisos.
 priv fn publicar(c: Config, clase: Clase, para: str, carta: paginas.Carta) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let hora = ahora()
@@ -111,7 +120,7 @@ priv fn publicar(c: Config, clase: Clase, para: str, carta: paginas.Carta) needs
         html: carta.html.clone()
         vence: hora + dura
     }
-    let a_medias = "${bandeja(c.datos)}/a-medias"
+    let a_medias = "${c.datos}/correo.a-medias"
     escribir_para_el_grupo(a_medias, std.json.encode(m))?
     std.sys.Fs.rename(a_medias, "${nuevos(c.datos)}/$turno-$hora-${m.id}.json")?
 }

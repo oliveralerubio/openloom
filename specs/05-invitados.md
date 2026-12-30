@@ -40,6 +40,7 @@ En `GET /api/videos` el acceso viaja como `acceso`, y también `con_clave` para 
 - Como mucho 90 mensajes en 24 horas. Los avisos solo pueden salir mientras el total no llegue a 45: así cada invitado de hoy puede recibir también su código hoy. Se cuentan en la base al dejarlos en la bandeja. La dueña ve el motivo si sus avisos no caben; el extraño, no.
 - La cookie queda ligada al video y a esa invitación: quitar a alguien, o volver a invitarlo, la anula. Caduca a los 30 días también en el servidor.
 - Las visitas de un invitado se apuntan a su nombre: cuándo entró por última vez y hasta dónde vio. Solo lo ve la dueña.
+- Los códigos pedidos esperan a la vuelta siguiente del servidor, 20 como mucho y sin repetidos: quien pida miles no lo frena.
 - El mensaje del código no lleva el título. El de invitación sí.
 - Ni correos ni códigos en los registros.
 

@@ -299,3 +299,13 @@ test "metido en otra web, un video privado se abre aparte y no pide nada ahí" {
         assert !p.contains("<video")
     }
 }
+
+test "quien pide códigos sin parar no llena la espera" {
+    provide { Pedidos.Memoria } {
+        for _ in 0..50 { Pedidos.poner("a", ANA) }
+        assert Pedidos.sacar().len() == 1
+        for i in 0..500 { Pedidos.poner("a", "i$i@example.com") }
+        assert Pedidos.sacar().len() == PEDIDOS_MAX
+        assert Pedidos.sacar().is_empty()
+    }
+}
