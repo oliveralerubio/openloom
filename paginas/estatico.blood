@@ -1,0 +1,27 @@
+/// El CSS y el JavaScript que van dentro del binario. Cada archivo vive en `estatico/`.
+namespace paginas
+
+pub struct Estatico { pub tipo: str, pub bytes: Vec<u8> }
+
+/// `GET /estatico/{archivo}`.
+pub fn estatico(archivo: str) -> Option<Estatico> {
+    match archivo {
+        "toma.css" => css(TOMA_CSS),
+        "icono.svg" => .Some(Estatico { tipo: "image/svg+xml", bytes: std.bytes.of_str(ICONO_SVG) }),
+        "comun.js" => js(COMUN_JS),
+        "reproductor.js" => js(REPRODUCTOR_JS),
+        "video.js" => js(VIDEO_JS),
+        "clave.js" => js(CLAVE_JS),
+        "biblioteca.js" => js(BIBLIOTECA_JS),
+        "ajustes.js" => js(AJUSTES_JS),
+        _ => .None,
+    }
+}
+
+priv fn js(texto: str) -> Option<Estatico> {
+    .Some(Estatico { tipo: "text/javascript; charset=utf-8", bytes: std.bytes.of_str(texto) })
+}
+
+priv fn css(texto: str) -> Option<Estatico> {
+    .Some(Estatico { tipo: "text/css; charset=utf-8", bytes: std.bytes.of_str(texto) })
+}

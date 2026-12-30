@@ -1,0 +1,179 @@
+namespace paginas
+
+priv const VIDEO_JS: str = r##"
+import { $, $$, avisar, copiar, esperarCambio, intentar, pedir, reloj } from "./comun.js";
+import { montar } from "./reproductor.js";
+
+const espera = $("[data-estado]");
+const raiz = $(".reproductor");
+if (espera) esperarCambio(espera.dataset.id, espera.dataset.estado);
+if (raiz) empezar(montar(raiz), raiz.dataset.id);
+
+function empezar(reproductor, id) {
+  const pedido = Number.parseInt(new URLSearchParams(location.search).get("t"), 10);
+  if (pedido > 0) reproductor.ir(pedido);
+  contarVisita(reproductor.video, id);
+  document.addEventListener("click", (e) => {
+    const boton = e.target.closest("[data-ir]");
+    if (boton) reproductor.ir(Number(boton.dataset.ir));
+  });
+  seguirMomento(reproductor);
+  if ($(".frases")) seguirTexto(reproductor);
+  if ($(".comentar")) {
+    prepararReacciones(reproductor, id);
+    prepararComentarios(reproductor, id);
+  }
+}
+
+function contarVisita(video, id) {
+  let sesion = sessionStorage.getItem("sesion");
+  if (!sesion) {
+    sesion = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    sessionStorage.setItem("sesion", sesion);
+  }
+  let lejos = 0;
+  let mandado = -1;
+  const mandar = () => {
+    if (lejos <= mandado) return;
+    mandado = lejos;
+    fetch(`/${id}/visita`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sesion, segundo: lejos }),
+      keepalive: true,
+    }).catch(() => {});
+  };
+  video.addEventListener("playing", mandar);
+  const llegar = () => { if (!video.seeking) lejos = Math.max(lejos, Math.floor(video.currentTime)); };
+  video.addEventListener("timeupdate", () => {
+    if (video.paused) return;
+    llegar();
+    if (lejos >= mandado + 10) mandar();
+  });
+  for (const suceso of ["pause", "ended"]) video.addEventListener(suceso, () => { llegar(); mandar(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && mandado >= 0) mandar(); });
+}
+
+function seguirMomento({ alMoverse }) {
+  const copia = $("[data-copiar-en]");
+  const capitulos = $$(".capitulo");
+  let antes = -1;
+  let segundo = 0;
+  alMoverse((ahora) => {
+    segundo = Math.floor(ahora);
+    if (segundo === antes) return;
+    antes = segundo;
+    for (const texto of $$(".en-momento")) texto.textContent = reloj(segundo);
+    const actual = capitulos.findLast((c) => Number(c.dataset.ir) <= segundo);
+    for (const c of capitulos) {
+      if (c === actual) c.setAttribute("aria-current", "true");
+      else c.removeAttribute("aria-current");
+    }
+  });
+  copia?.addEventListener("click", () => copiar(copia, `${copia.dataset.copiarEn}?t=${segundo}`));
+}
+
+function seguirTexto({ alMoverse, ir }) {
+  const lista = $(".frases");
+  const frases = $$(".frase", lista);
+  const suave = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  let actual;
+  let aMano = 0;
+  for (const suceso of ["wheel", "touchmove", "keydown"]) {
+    lista.addEventListener(suceso, () => { aMano = Date.now(); }, { passive: true });
+  }
+  alMoverse((ahora) => {
+    const ms = ahora * 1000 + 50;
+    const frase = frases.findLast((f) => Number(f.dataset.desde) <= ms);
+    if (frase === actual) return;
+    actual?.removeAttribute("aria-current");
+    actual = frase;
+    if (!frase) return;
+    frase.setAttribute("aria-current", "true");
+    if (Date.now() - aMano < 5000) return;
+    const desvio = frase.getBoundingClientRect().top - lista.getBoundingClientRect().top;
+    lista.scrollBy({ top: desvio - lista.clientHeight / 3, behavior: suave });
+  });
+  const enfocar = (frase) => {
+    for (const f of frases) f.tabIndex = f === frase ? 0 : -1;
+    frase.focus();
+  };
+  lista.addEventListener("click", (e) => {
+    const frase = e.target.closest(".frase");
+    if (!frase || getSelection().toString()) return;
+    enfocar(frase);
+    aMano = 0;
+    ir(Number(frase.dataset.desde) / 1000);
+  });
+  lista.addEventListener("keydown", (e) => {
+    const paso = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!paso) return;
+    e.preventDefault();
+    const siguiente = frases[frases.indexOf(document.activeElement) + paso];
+    if (siguiente) enfocar(siguiente);
+  });
+}
+
+function ponerMarca({ cinta, colocar }, texto, segundo, clase) {
+  const marca = document.createElement("span");
+  marca.className = clase;
+  marca.textContent = texto;
+  marca.dataset.segundo = segundo;
+  $(".marcas", cinta).append(marca);
+  colocar(marca);
+}
+
+function prepararReacciones(reproductor, id) {
+  for (const boton of $$(".reaccion")) {
+    boton.addEventListener("click", async () => {
+      const segundo = Math.floor(reproductor.video.currentTime);
+      const { emoji } = boton.dataset;
+      const hecho = await intentar(null, () => pedir("POST", `/${id}/reacciones`, { emoji, segundo }));
+      if (!hecho) return;
+      const veces = $(".veces", boton);
+      veces.textContent = Number(veces.textContent) + 1;
+      ponerMarca(reproductor, emoji, segundo, "marca emoji nueva");
+      avisar(`${emoji} en ${reloj(segundo)}`);
+    });
+  }
+}
+
+function prepararComentarios(reproductor, id) {
+  const formulario = $(".comentar");
+  const texto = formulario.elements.texto;
+  const autor = formulario.elements.autor;
+  let segundo = 0;
+  autor.value = localStorage.getItem("autor") ?? "";
+  reproductor.alMoverse((ahora) => {
+    if (texto.value.trim()) return;
+    segundo = Math.floor(ahora);
+    $(".comentar-en").textContent = reloj(segundo);
+  });
+  formulario.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nuevo = { autor: autor.value.trim(), texto: texto.value.trim(), segundo };
+    if (!nuevo.texto) return;
+    const hecho = await intentar($("button", formulario), () => pedir("POST", `/${id}/comentarios`, nuevo));
+    if (!hecho) return;
+    localStorage.setItem("autor", nuevo.autor);
+    texto.value = "";
+    const nombre = nuevo.autor || "Alguien";
+    ponerComentario(nuevo, nombre);
+    ponerMarca(reproductor, [...nombre][0], segundo, "marca nueva");
+    avisar("Comentario publicado");
+  });
+}
+
+function ponerComentario({ texto, segundo }, nombre) {
+  const lista = $(".comentarios");
+  const fila = $("#molde-comentario").content.firstElementChild.cloneNode(true);
+  fila.dataset.segundo = segundo;
+  $(".cuando", fila).dataset.ir = segundo;
+  $(".cuando", fila).textContent = reloj(segundo);
+  $(".autor", fila).textContent = nombre;
+  $("p", fila).textContent = texto;
+  const siguiente = [...lista.children].find((otra) => Number(otra.dataset.segundo) > segundo);
+  lista.insertBefore(fila, siguiente ?? null);
+  fila.scrollIntoView({ block: "nearest" });
+}
+"##

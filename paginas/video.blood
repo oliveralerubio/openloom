@@ -1,0 +1,278 @@
+/// Lo que ve quien recibe el enlace.
+namespace paginas
+
+/// Un video con todo lo que se enseña junto a él.
+pub struct Vista {
+    pub video: nucleo.Video,
+    pub frases: Vec<nucleo.Frase>,
+    pub capitulos: Vec<nucleo.Capitulo>,
+    pub comentarios: Vec<nucleo.Comentario>,
+    pub reacciones: Vec<nucleo.Reaccion>,
+}
+
+/// `GET /{id}`, en cualquier estado. `base` es el origen público sin barra final. Si el video tiene
+/// clave, solo se entrega a quien ya la dio.
+pub fn pagina_video(v: Vista, base: str) -> str {
+    let cuerpo = if estado_de(v.video) is .Listo { video_listo(v, base) } else { video_en_espera(v.video) }
+    documento(Cabeza {
+        titulo: titulo_de(v.video),
+        clase: "pagina-video",
+        guion: "video.js",
+        vista_previa: vista_previa(v.video, base),
+    }, cuerpo)
+}
+
+/// `GET /{id}/insertar`: solo el reproductor.
+pub fn pagina_insertar(v: Vista, base: str) -> str {
+    let cuerpo = if estado_de(v.video) is .Listo {
+        let r = reproductor(v.video, Pista {
+            subtitulos: !v.frases.is_empty(),
+            capitulos: v.capitulos.clone(),
+            final: boton_final(v.video),
+        })
+        html"""
+        <main>$r</main>
+        """
+    } else {
+        video_en_espera(v.video)
+    }
+    documento(Cabeza {
+        titulo: titulo_de(v.video),
+        clase: "pagina-insertar",
+        guion: "video.js",
+        vista_previa: vista_previa(v.video, base),
+    }, cuerpo)
+}
+
+/// Pide la clave en `/{id}` y en `/{id}/insertar`. Solo recibe el id, así no puede contar nada más.
+pub fn pagina_clave(id: str) -> str {
+    let cuerpo = html"""
+        <main class="hoja">
+        ${icono("candado")}
+        <h1>Este video tiene clave</h1>
+        <p>Escribe la que te dieron junto con el enlace.</p>
+        <form class="pedir-clave" data-id="$id">
+        <label for="clave">Clave</label>
+        <input id="clave" name="clave" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required autofocus aria-describedby="clave-fallo">
+        <p id="clave-fallo" class="fallo" role="alert"></p>
+        <button class="boton principal">Ver el video</button>
+        </form>
+        </main>
+        """
+    documento(Cabeza {
+        titulo: "Video con clave",
+        clase: "pagina-hoja",
+        guion: "clave.js",
+        vista_previa: html"""
+        <meta property="og:title" content="Video con clave">
+        """,
+    }, cuerpo)
+}
+
+/// La misma para lo que nunca existió, lo caducado y lo borrado.
+pub fn pagina_no_existe() -> str {
+    documento(Cabeza { titulo: "Aquí no hay ningún video", clase: "pagina-hoja" }, html"""
+        <main class="hoja">
+        <h1>Aquí no hay ningún video</h1>
+        <p>Puede que el enlace esté incompleto o que el video ya no esté disponible. Pídele otro a quien te lo envió.</p>
+        </main>
+        """)
+}
+
+priv fn vista_previa(v: nucleo.Video, base: str) -> html.Html {
+    if v.con_clave {
+        return html"""
+        <meta property="og:title" content="Video con clave">
+        """
+    }
+    let id = v.id
+    let titulo = titulo_de(v)
+    let resumen = v.resumen.trim()
+    let descripcion = if resumen.is_empty() { "Video de ${nucleo.reloj(v.duracion_ms)}" } else { resumen }
+    let imagen = if estado_de(v) is .Listo {
+        html"""
+        <meta property="og:image" content="$base/$id/miniatura">
+        <meta name="twitter:card" content="summary_large_image">
+        """
+    } else {
+        html.Html.empty()
+    }
+    html"""
+    <meta property="og:type" content="video.other">
+    <meta property="og:site_name" content="toma">
+    <meta property="og:title" content="$titulo">
+    <meta property="og:description" content="$descripcion">
+    <meta property="og:url" content="$base/$id">
+    $imagen
+    """
+}
+
+priv fn espera(v: nucleo.Video) -> html.Html {
+    match estado_de(v) {
+        .Grabando => html"""
+        <h1>Se está grabando</h1>
+        <p>El video aparecerá aquí solo, en cuanto termine.</p>
+        """,
+        .Procesando => html"""
+        <h1>Ya casi está</h1>
+        <p>El video se está preparando. Aparecerá aquí solo.</p>
+        """,
+        .Fallido | .Listo => html"""
+        <h1>Este video no se pudo preparar</h1>
+        <p>Pídele a quien te lo envió que lo suba otra vez.</p>
+        """,
+    }
+}
+
+priv fn video_en_espera(v: nucleo.Video) -> html.Html {
+    html"""
+    <main class="hoja" data-id="${v.id}" data-estado="${v.estado}">${espera(v)}</main>
+    """
+}
+
+priv fn video_listo(v: Vista, base: str) -> html.Html {
+    let id = v.video.id
+    let enlace = "$base/$id"
+    let marcas = html.Html.concat([html.each(v.reacciones) { r => marca_reaccion(r) }, html.each(v.comentarios) { c => marca_comentario(c) }])
+    let r = reproductor(v.video, Pista {
+        subtitulos: !v.frases.is_empty(),
+        capitulos: v.capitulos.clone(),
+        marcas: marcas,
+        final: boton_final(v.video),
+    })
+    let clase = if v.frases.is_empty() { "sala" } else { "sala con-texto" }
+    let resumen = v.video.resumen.trim()
+    let parrafo = if resumen.is_empty() {
+        html.Html.empty()
+    } else {
+        html"""
+        <p class="resumen">$resumen</p>
+        """
+    }
+    html"""
+    <main>
+    <div class="$clase">
+    $r
+    ${texto_dicho(v.frases)}
+    </div>
+    <div class="ficha">
+    <header class="titular">
+    <h1>${titulo_de(v.video)}</h1>
+    <p class="dato">${fecha(v.video.creado)}, ${nucleo.reloj(v.video.duracion_ms)}</p>
+    </header>
+    <div class="fila acciones">
+    ${copiar("Copiar enlace", enlace, "boton principal")}
+    <button type="button" class="boton copiar" data-copiar-en="$enlace"><span>Copiar en <span class="en-momento">0:00</span></span><span class="hecho" aria-hidden="true">Copiado</span></button>
+    <a class="boton" href="/$id/video?descargar=1" download>Descargar</a>
+    </div>
+    <div class="columna">
+    $parrafo
+    ${lista_capitulos(v.capitulos)}
+    </div>
+    ${conversacion(v)}
+    </div>
+    </main>
+    <footer class="pie">${marca()}</footer>
+    """
+}
+
+priv fn texto_dicho(frases: Vec<nucleo.Frase>) -> html.Html {
+    if frases.is_empty() { return html.Html.empty() }
+    let filas = html.each_indexed(frases) { f, i =>
+        let foco = if i == 0 { "0" } else { "-1" }
+        html"""
+        <li><button type="button" class="frase" data-desde="${f.desde_ms}" data-hasta="${f.hasta_ms}" tabindex="$foco"><span class="cuando">${nucleo.reloj(f.desde_ms)}</span><span>${f.texto}</span></button></li>
+        """
+    }
+    html"""
+    <section class="dicho" aria-labelledby="dicho-titulo">
+    <h2 id="dicho-titulo">Texto</h2>
+    <ol class="frases">$filas</ol>
+    </section>
+    """
+}
+
+priv fn lista_capitulos(capitulos: Vec<nucleo.Capitulo>) -> html.Html {
+    if capitulos.is_empty() { return html.Html.empty() }
+    let filas = html.each(capitulos) { c =>
+        html"""
+        <li><button type="button" class="capitulo" data-ir="${segundos(c.desde_ms)}"><span class="cuando">${nucleo.reloj(c.desde_ms)}</span><span>${c.titulo}</span></button></li>
+        """
+    }
+    html"""
+    <section class="capitulos" aria-labelledby="capitulos-titulo">
+    <h2 id="capitulos-titulo">Capítulos</h2>
+    <ol>$filas</ol>
+    </section>
+    """
+}
+
+/// Con los comentarios cerrados se leen los que hay, pero no se puede comentar ni reaccionar.
+priv fn conversacion(v: Vista) -> html.Html {
+    let abierta = v.video.comentarios_abiertos
+    if !abierta && v.comentarios.is_empty() { return html.Html.empty() }
+    let filas = html.each(v.comentarios) { c => comentario(c, false) }
+    let entrada = if abierta { entrada_comentarios(v) } else { html.Html.empty() }
+    html"""
+    <section class="conversacion" aria-labelledby="comentarios-titulo">
+    <h2 id="comentarios-titulo">Comentarios</h2>
+    $entrada
+    <ol class="comentarios">$filas</ol>
+    </section>
+    """
+}
+
+priv fn entrada_comentarios(v: Vista) -> html.Html {
+    let emojis = html.each(nucleo.emojis()) { e =>
+        let veces: u64 = 0
+        for r in v.reacciones {
+            if r.emoji == e { veces += r.veces }
+        }
+        html"""
+        <button type="button" class="reaccion" data-emoji="$e" aria-label="Reaccionar con $e"><span aria-hidden="true">$e</span><span class="veces">${if veces == 0 { "" } else { "$veces" }}</span></button>
+        """
+    }
+    let vacio = comentario(nucleo.Comentario { n: 0, autor: "-", texto: "", segundo: 0, creado: 0 }, false)
+    let molde = html.Html.concat([html.Html.raw_trusted("<template id=\"molde-comentario\">"), vacio, html.Html.raw_trusted("</template>")])
+    html"""
+    <div class="fila reacciones" role="group" aria-label="Reaccionar en este momento">$emojis</div>
+    <form class="comentar">
+    <label for="comentario">Tu comentario</label>
+    <textarea id="comentario" name="texto" rows="3" maxlength="2000" required></textarea>
+    <label for="autor">Tu nombre (opcional)</label>
+    <input id="autor" name="autor" maxlength="80" autocomplete="name">
+    <div class="fila">
+    <button class="boton principal">Comentar</button>
+    <span class="dato">Quedará en <span class="comentar-en">0:00</span></span>
+    </div>
+    </form>
+    $molde
+    """
+}
+
+priv fn comentario(c: nucleo.Comentario, borrable: bool) -> html.Html {
+    let borrar = if borrable {
+        html"""
+        <button type="button" class="enlace peligro" data-borrar-comentario="${c.n}" aria-label="Borrar el comentario de ${autor_de(c)}">Borrar</button>
+        """
+    } else {
+        html.Html.empty()
+    }
+    html"""
+    <li class="comentario" data-segundo="${c.segundo}"><div class="fila"><button type="button" class="cuando" data-ir="${c.segundo}">${nucleo.reloj(c.segundo * 1000)}</button><strong class="autor">${autor_de(c)}</strong>$borrar</div><p>${c.texto}</p></li>
+    """
+}
+
+priv fn marca_comentario(c: nucleo.Comentario) -> html.Html {
+    let autor = autor_de(c)
+    let inicial = autor[0..std.text.decode_char(autor, 0).len]
+    html"""
+    <span class="marca" data-segundo="${c.segundo}" title="$autor">$inicial</span>
+    """
+}
+
+priv fn marca_reaccion(r: nucleo.Reaccion) -> html.Html {
+    html"""
+    <span class="marca emoji" data-segundo="${r.segundo}" title="${cuantos(r.veces, "reacción", "reacciones")}">${r.emoji}</span>
+    """
+}

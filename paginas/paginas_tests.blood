@@ -1,0 +1,183 @@
+namespace paginas
+
+priv const ID: str = "0123456789ABCDEFGHIJKL"
+priv const BASE: str = "https://toma.example"
+priv const AHORA: i64 = 1_797_000_000
+priv const MALO: str = "\"'><script>alert(1)</script>&"
+
+priv fn un_video() -> nucleo.Video {
+    nucleo.Video {
+        id: ID, titulo: "Cómo pagar", titulo_propio: true, espacio: "personal", estado: "listo",
+        creado: AHORA, caduca: .Some(AHORA + 864_000), bytes: 1000, duracion_ms: 65_500, ancho: 1280, alto: 720,
+        con_clave: false, comentarios_abiertos: true, resumen: "Los tres pasos", boton_texto: "", boton_enlace: "", visitas: 3,
+    }
+}
+
+priv fn una_vista(move v: nucleo.Video) -> Vista {
+    Vista {
+        video: v,
+        frases: [nucleo.Frase { desde_ms: 1000, hasta_ms: 3000, texto: "Primero abre la caja" }],
+        capitulos: [nucleo.Capitulo { desde_ms: 0, titulo: "Abrir" }, nucleo.Capitulo { desde_ms: 30_000, titulo: "Cobrar" }],
+        comentarios: [nucleo.Comentario { n: 7, autor: "Ana", texto: "Muy claro", segundo: 12, creado: AHORA }],
+        reacciones: [nucleo.Reaccion { emoji: "👍", segundo: 5, veces: 2 }, nucleo.Reaccion { emoji: "👍", segundo: 9, veces: 1 }],
+    }
+}
+
+priv fn una_ficha(move v: nucleo.Video) -> Ficha {
+    let vista = una_vista(move v)
+    Ficha {
+        video: vista.video.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(),
+        visitas: [], con_subtitulos: true, espacios: ["personal", "trabajo"],
+    }
+}
+
+priv fn un_estante(videos: Vec<nucleo.Video>) -> Estante {
+    Estante { videos: videos.clone(), espacios: ["personal", "R&D equipo"], espacio: "", buscar: "" }
+}
+
+test "la página del video lleva todo lo que se enseña" {
+    let p = pagina_video(una_vista(un_video()), BASE)
+    let partes: Vec<str> = [
+        "<h1>Cómo pagar</h1>", "Los tres pasos", "Primero abre la caja", "Cobrar", "Muy claro",
+        "src=\"/$ID/video\"", "src=\"/$ID/subtitulos.vtt\"", "href=\"/$ID/video?descargar=1\"", "data-copiar=\"$BASE/$ID\"",
+        "<meta name=\"robots\" content=\"noindex\">", "<meta property=\"og:title\" content=\"Cómo pagar\">",
+        "<meta property=\"og:image\" content=\"$BASE/$ID/miniatura\">", "<span class=\"veces\">3</span>", "</html>",
+    ]
+    for parte in partes { assert p.contains(parte) }
+}
+
+test "ningún texto de fuera se convierte en etiquetas" {
+    let v = nucleo.Video { titulo: MALO, resumen: MALO, espacio: MALO, boton_texto: MALO, boton_enlace: "https://e.example/?a=\"><script>", ..un_video() }
+    let vista = Vista {
+        video: v.clone(),
+        frases: [nucleo.Frase { desde_ms: 0, hasta_ms: 1000, texto: MALO }],
+        capitulos: [nucleo.Capitulo { desde_ms: 0, titulo: MALO }],
+        comentarios: [nucleo.Comentario { n: 1, autor: MALO, texto: MALO, segundo: 1, creado: AHORA }],
+        reacciones: [nucleo.Reaccion { emoji: MALO, segundo: 1, veces: 1 }],
+    }
+    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, espacios: [MALO] }
+    let estante = Estante { videos: [v.clone()], espacios: [MALO], espacio: MALO, buscar: MALO }
+    let vacio = Estante { videos: [], espacios: [MALO], espacio: MALO, buscar: MALO }
+    let paginas_malas: Vec<str> = [
+        pagina_video(vista, BASE), pagina_insertar(vista, BASE), pagina_ajustes(ficha, BASE, AHORA),
+        pagina_biblioteca(estante, BASE, AHORA), pagina_biblioteca(vacio, BASE, AHORA), pagina_clave(MALO),
+    ]
+    for p in paginas_malas {
+        assert p.ends_with("</html>")
+        assert !p.contains("<script>")
+        assert !p.contains("\"'>")
+    }
+}
+
+test "ninguna página necesita permisos que la CSP niega" {
+    let paginas_todas: Vec<str> = [
+        pagina_video(una_vista(un_video()), BASE), pagina_insertar(una_vista(un_video()), BASE), pagina_clave(ID), pagina_no_existe(),
+        pagina_biblioteca(un_estante([un_video()]), BASE, AHORA), pagina_ajustes(una_ficha(un_video()), BASE, AHORA),
+    ]
+    for p in paginas_todas {
+        assert !p.contains(" style=")
+        assert !p.contains("<style")
+        assert !p.contains(" onclick=")
+        assert !p.contains("about:invalid")
+        assert p.contains("content=\"noindex\"")
+    }
+}
+
+test "la página de la clave no cuenta nada del video" {
+    let p = pagina_clave(ID)
+    assert p.contains("data-id=\"$ID\"")
+    assert p.contains("content=\"Video con clave\"")
+    assert !p.contains("miniatura")
+    assert !p.contains("og:image")
+}
+
+test "con clave la vista previa no lleva título, resumen ni imagen" {
+    let v = nucleo.Video { con_clave: true, ..un_video() }
+    let previa = vista_previa(v, BASE)
+    assert previa.as_str().contains("Video con clave")
+    assert !previa.as_str().contains("Cómo pagar")
+    assert !previa.as_str().contains("Los tres pasos")
+    assert !previa.as_str().contains("miniatura")
+}
+
+test "mientras no está listo se espera en vez de enseñar el reproductor" {
+    for estado in ["grabando", "procesando", "fallido", "otra cosa"] {
+        let vista = una_vista(nucleo.Video { estado: estado.clone(), ..un_video() })
+        let publicas: Vec<str> = [pagina_video(vista, BASE), pagina_insertar(vista, BASE)]
+        for p in publicas {
+            assert p.contains("data-estado=\"$estado\"")
+            assert !p.contains("<video")
+            assert !p.contains("og:image")
+        }
+        let duena = pagina_ajustes(una_ficha(nucleo.Video { estado: estado.clone(), ..un_video() }), BASE, AHORA)
+        assert !duena.contains("<video")
+        assert !duena.contains("class=\"recorte\"")
+        assert duena.contains("Borrar el video")
+    }
+}
+
+test "el botón del final solo lleva a páginas web" {
+    for malo in ["javascript:alert(1)", " JavaScript:alert(1)", "java\nscript:alert(1)", "data:text/html,x", "mailto:a@b.co", "//otro.example", "/ruta", ""] {
+        assert enlace_seguro(malo).is_none()
+        let p = pagina_video(una_vista(nucleo.Video { boton_texto: "Ir", boton_enlace: malo.clone(), ..un_video() }), BASE)
+        assert !p.contains("class=\"final\"")
+    }
+    let p = pagina_insertar(una_vista(nucleo.Video { boton_texto: "Ir", boton_enlace: "HTTPS://e.example/a?b=1&c=2", ..un_video() }), BASE)
+    assert p.contains("href=\"HTTPS://e.example/a?b=1&amp;c=2\" target=\"_blank\" rel=\"noopener noreferrer\">Ir</a>")
+}
+
+test "con los comentarios cerrados se leen pero no se escriben" {
+    let cerrado = nucleo.Video { comentarios_abiertos: false, ..un_video() }
+    let p = pagina_video(una_vista(cerrado.clone()), BASE)
+    assert p.contains("Muy claro")
+    assert !p.contains("class=\"comentar\"")
+    assert !p.contains("class=\"reaccion\"")
+    let sin_nada = Vista { video: cerrado, frases: [], capitulos: [], comentarios: [], reacciones: [] }
+    assert !pagina_video(sin_nada, BASE).contains("Comentarios</h2>")
+}
+
+test "la biblioteca enseña estado, visitas y caducidad" {
+    let grabando = nucleo.Video { estado: "grabando", titulo: "", visitas: 1, caduca: .None, ..un_video() }
+    let p = pagina_biblioteca(un_estante([un_video(), grabando]), BASE, AHORA)
+    let partes: Vec<str> = [
+        "3 visitas. Caduca en 10 días.", "1 visita. Se conserva.", "Video sin título", "Grabando",
+        "href=\"/biblioteca?espacio=R%26D", "<a href=\"/biblioteca\" aria-current=\"page\">Todos</a>",
+    ]
+    for parte in partes { assert p.contains(parte) }
+}
+
+test "una biblioteca vacía dice qué hacer" {
+    assert pagina_biblioteca(un_estante([]), BASE, AHORA).contains("Graba tu primer video")
+    let buscada = Estante { buscar: "caja", ..un_estante([]) }
+    assert pagina_biblioteca(buscada, BASE, AHORA).contains("Nada con «caja»")
+    let espacio = Estante { espacio: "personal", ..un_estante([]) }
+    assert pagina_biblioteca(espacio, BASE, AHORA).contains("No hay videos en personal")
+}
+
+test "las visitas dicen hasta dónde vieron" {
+    let visitas_hechas: Vec<nucleo.Visita> = [
+        nucleo.Visita { creada: AHORA, segundo: 10 }, nucleo.Visita { creada: AHORA, segundo: 40 }, nucleo.Visita { creada: AHORA, segundo: 65 },
+    ]
+    let p = pagina_ajustes(Ficha { visitas: visitas_hechas, ..una_ficha(un_video()) }, BASE, AHORA)
+    assert p.contains("<h2>3 visitas</h2>")
+    assert p.contains("La mitad llegó a 0:40 o más. 1 llegó al final.")
+    assert curva([0, 100_000], 100_000).starts_with("M0 100V0H1V50H2")
+}
+
+test "fechas y plazos en español" {
+    assert fecha(1_796_957_999) == "10 de diciembre de 2026"
+    assert caducidad(.Some(AHORA + 3600), AHORA) == "Caduca hoy"
+    assert caducidad(.Some(AHORA + 90_000), AHORA) == "Caduca mañana"
+    assert caducidad(.None, AHORA) == "Se conserva"
+}
+
+test "los archivos estáticos salen por su nombre" {
+    for nombre in ["comun.js", "reproductor.js", "video.js", "clave.js", "biblioteca.js", "ajustes.js"] {
+        let .Some(a) = estatico(nombre) else { fail std.NotFound {} }
+        assert a.tipo == "text/javascript; charset=utf-8"
+        assert a.bytes.len() > 100
+    }
+    let .Some(hoja) = estatico("toma.css") else { fail std.NotFound {} }
+    assert hoja.tipo == "text/css; charset=utf-8"
+    assert estatico("../base.blood").is_none()
+}

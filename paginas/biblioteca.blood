@@ -1,0 +1,135 @@
+/// La biblioteca de la dueña.
+namespace paginas
+
+/// Los videos ya filtrados y el filtro que se usó. `espacio` y `buscar` vacíos significan todos.
+pub struct Estante {
+    pub videos: Vec<nucleo.Video>,
+    pub espacios: Vec<str>,
+    pub espacio: str,
+    pub buscar: str,
+}
+
+/// `GET /biblioteca`. `ahora` son segundos desde 1970.
+pub fn pagina_biblioteca(e: Estante, base: str, ahora: i64) -> str {
+    let cuerpo = html"""
+        <header class="cabecera">
+        <a class="inicio" href="/biblioteca" aria-label="toma, tu biblioteca">${marca()}</a>
+        <form class="buscar" role="search" action="/biblioteca">
+        ${espacio_elegido(e.espacio)}
+        <label class="oculto" for="buscar">Buscar por título o por lo que se dijo</label>
+        <input id="buscar" name="buscar" type="search" value="${e.buscar}" placeholder="Título o algo que se dijo">
+        <button class="boton">Buscar</button>
+        </form>
+        </header>
+        <main class="estante">
+        <h1 class="oculto">Biblioteca</h1>
+        ${espacios(e)}
+        ${videos(e, base, ahora)}
+        </main>
+        ${confirmacion()}
+        """
+    documento(Cabeza { titulo: "Biblioteca", clase: "pagina-biblioteca", guion: "biblioteca.js" }, cuerpo)
+}
+
+priv fn espacio_elegido(espacio: str) -> html.Html {
+    if espacio.is_empty() { return html.Html.empty() }
+    html"""
+    <input type="hidden" name="espacio" value="$espacio">
+    """
+}
+
+priv fn espacios(e: Estante) -> html.Html {
+    if e.espacios.is_empty() { return html.Html.empty() }
+    let filas = html.each(e.espacios) { s => espacio(s, s, e.espacio) }
+    html"""
+    <nav class="espacios" aria-label="Espacios"><ul>${espacio("Todos", "", e.espacio)}$filas</ul></nav>
+    """
+}
+
+priv fn espacio(nombre: str, valor: str, elegido: str) -> html.Html {
+    let destino = ""
+    if valor.is_empty() { destino.push("/biblioteca") } else { std.url.push_with_query(mut destino, "/biblioteca", "espacio", valor) }
+    let aqui = html.attr_if("aria-current", "page", valor == elegido)
+    html"""
+    <li><a href="$destino" $aqui>$nombre</a></li>
+    """
+}
+
+priv fn videos(e: Estante, base: str, ahora: i64) -> html.Html {
+    if e.videos.is_empty() { return estante_vacio(e) }
+    let filas = html.each(e.videos) { v => tarjeta(v, base, ahora) }
+    html"""
+    <ul class="videos">$filas</ul>
+    """
+}
+
+priv fn estante_vacio(e: Estante) -> html.Html {
+    if !e.buscar.is_empty() {
+        return html"""
+        <div class="vacio">
+        <h2>Nada con «${e.buscar}»</h2>
+        <p>La búsqueda mira los títulos y lo que se dijo en cada video.</p>
+        <a class="boton" href="/biblioteca">Ver todos los videos</a>
+        </div>
+        """
+    }
+    if !e.espacio.is_empty() {
+        return html"""
+        <div class="vacio">
+        <h2>No hay videos en ${e.espacio}</h2>
+        <p>Para traer uno, ábrelo y cambia su espacio.</p>
+        <a class="boton" href="/biblioteca">Ver todos los videos</a>
+        </div>
+        """
+    }
+    html"""
+    <div class="vacio">
+    <h2>Graba tu primer video</h2>
+    <p>Pulsa <kbd>Super</kbd> <kbd>Alt</kbd> <kbd>R</kbd>, elige un pedazo de la pantalla y habla. Con el mismo atajo paras, y el enlace queda copiado.</p>
+    </div>
+    """
+}
+
+priv fn tarjeta(v: nucleo.Video, base: str, ahora: i64) -> html.Html {
+    let id = v.id
+    let titulo = titulo_de(v)
+    let estado = estado_de(v)
+    let imagen = if estado is .Listo {
+        html"""
+        <img src="/$id/miniatura" alt="" width="320" height="180" loading="lazy"><span class="duracion">${nucleo.reloj(v.duracion_ms)}</span>
+        """
+    } else {
+        html"""
+        <span class="estado ${estado.nombre()}">${nombre_estado(estado)}</span>
+        """
+    }
+    let candado = if v.con_clave {
+        html"""
+        <span class="con-clave" title="Con clave">${icono("candado")}<span class="oculto">Con clave</span></span>
+        """
+    } else {
+        html.Html.empty()
+    }
+    html"""
+    <li class="video" data-id="$id" data-estado="${estado.nombre()}">
+    <a class="miniatura" href="/biblioteca/$id" tabindex="-1" aria-hidden="true">$imagen</a>
+    <h2><a href="/biblioteca/$id">$titulo</a>$candado</h2>
+    <p class="dato">${fecha(v.creado)}</p>
+    <p class="dato">${cuantos(v.visitas, "visita", "visitas")}. ${caducidad(v.caduca, ahora)}.</p>
+    <div class="fila">
+    ${copiar("Copiar enlace", "$base/$id", "enlace")}
+    <a class="enlace" href="/$id">Ver</a>
+    <button type="button" class="enlace peligro" data-borrar="$id" data-titulo="$titulo" aria-label="Borrar $titulo">Borrar</button>
+    </div>
+    </li>
+    """
+}
+
+priv fn nombre_estado(e: nucleo.Estado) -> str {
+    match e {
+        .Grabando => "Grabando",
+        .Procesando => "Preparando",
+        .Listo => "Listo",
+        .Fallido => "No se pudo preparar",
+    }
+}

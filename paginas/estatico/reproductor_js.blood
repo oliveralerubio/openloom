@@ -1,0 +1,209 @@
+namespace paginas
+
+priv const REPRODUCTOR_JS: str = r##"
+import { $, $$, reloj } from "./comun.js";
+
+const SALTO = 5;
+
+export function montar(raiz) {
+  const video = $("video", raiz);
+  const cinta = $(".cinta", raiz);
+  const posicion = $(".posicion", raiz);
+  const punta = $(".punta", raiz);
+  const velocidad = $(".velocidad select", raiz);
+  const cortes = $$(".corte", raiz);
+  const subtitulos = video.textTracks[0];
+  const oyentes = [];
+
+  const duracion = () => (Number.isFinite(video.duration) ? video.duration : Number(raiz.dataset.duracion) / 1000);
+  const parte = (segundo) => (duracion() > 0 ? Math.min(1, Math.max(0, segundo / duracion())) : 0);
+  const botones = (hacer) => $$(`[data-hacer="${hacer}"]`, raiz);
+
+  function capituloEn(segundo) {
+    return cortes.findLast((c) => Number(c.dataset.segundo) <= segundo)?.dataset.titulo ?? "";
+  }
+
+  function pintar() {
+    const ahora = video.currentTime;
+    const texto = reloj(ahora);
+    cinta.style.setProperty("--avance", parte(ahora));
+    if ($(".ahora", raiz).textContent !== texto) {
+      $(".ahora", raiz).textContent = texto;
+      $(".capitulo-actual", raiz).textContent = capituloEn(ahora);
+      posicion.setAttribute("aria-valuetext", `${texto} de ${reloj(duracion())}`);
+    }
+    posicion.value = ahora;
+    for (const oyente of oyentes) oyente(ahora);
+  }
+
+  function pintarMientrasAnda() {
+    pintar();
+    if (!video.paused && !video.ended) requestAnimationFrame(pintarMientrasAnda);
+  }
+
+  function colocar(marca) {
+    marca.style.setProperty("--en", parte(Number(marca.dataset.segundo)));
+    marca.classList.add("colocada");
+  }
+
+  function medir() {
+    posicion.max = duracion();
+    $(".total", raiz).textContent = reloj(duracion());
+    for (const marca of $$(".marca, .corte", cinta)) colocar(marca);
+    pintar();
+  }
+
+  function ir(segundo) {
+    video.currentTime = Math.min(Math.max(0, segundo), duracion());
+    pintar();
+  }
+
+  function cambiarVelocidad(pasos) {
+    const i = velocidad.selectedIndex + pasos;
+    if (i < 0 || i >= velocidad.options.length) return;
+    velocidad.selectedIndex = i;
+    video.playbackRate = Number(velocidad.value);
+  }
+
+  const acciones = {
+    tocar: () => (video.paused ? video.play().catch(() => {}) : video.pause()),
+    silencio: () => { video.muted = !video.muted; },
+    subtitulos: () => {
+      if (!subtitulos) return;
+      const ver = subtitulos.mode !== "showing";
+      subtitulos.mode = ver ? "showing" : "disabled";
+      botones("subtitulos")[0].setAttribute("aria-pressed", ver);
+    },
+    flotante: () => (document.pictureInPictureElement
+      ? document.exitPictureInPicture()
+      : video.requestPictureInPicture()).catch(() => {}),
+    entera: () => {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (raiz.requestFullscreen) raiz.requestFullscreen().catch(() => {});
+      else video.webkitEnterFullscreen?.();
+    },
+    reintentar: () => { video.load(); video.play().catch(() => {}); },
+  };
+
+  raiz.addEventListener("click", (e) => {
+    const boton = e.target.closest("[data-hacer]");
+    if (boton) acciones[boton.dataset.hacer]();
+    else if (e.target === video) acciones.tocar();
+  });
+  video.addEventListener("dblclick", acciones.entera);
+  velocidad.addEventListener("change", () => { video.playbackRate = Number(velocidad.value); });
+
+  const teclas = {
+    " ": acciones.tocar,
+    ArrowLeft: () => ir(video.currentTime - SALTO),
+    ArrowRight: () => ir(video.currentTime + SALTO),
+    ArrowUp: () => { video.volume = Math.min(1, video.volume + 0.1); },
+    ArrowDown: () => { video.volume = Math.max(0, video.volume - 0.1); },
+    f: acciones.entera,
+    c: acciones.subtitulos,
+    m: acciones.silencio,
+    "<": () => cambiarVelocidad(-1),
+    ">": () => cambiarVelocidad(1),
+  };
+
+  document.addEventListener("keydown", (e) => {
+    const accion = teclas[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (!accion || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (e.target !== posicion && e.target.closest("input, textarea, select, dialog")) return;
+    if (e.key === " " && e.target.closest("button, a")) return;
+    if (e.key.startsWith("Arrow") && e.key !== "ArrowLeft" && e.key !== "ArrowRight"
+      && e.target !== posicion && !raiz.contains(e.target)) return;
+    e.preventDefault();
+    accion();
+  });
+  posicion.addEventListener("input", () => ir(Number(posicion.value)));
+
+  const segundoBajo = (e) => {
+    const caja = cinta.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - caja.left) / caja.width)) * duracion();
+  };
+  function mostrarPunta(e) {
+    const segundo = segundoBajo(e);
+    const capitulo = capituloEn(segundo);
+    punta.hidden = false;
+    punta.textContent = capitulo ? `${reloj(segundo)} ${capitulo}` : reloj(segundo);
+    const mitad = punta.offsetWidth / 2;
+    const x = parte(segundo) * cinta.clientWidth;
+    punta.style.setProperty("--x", `${Math.min(cinta.clientWidth - mitad, Math.max(mitad, x))}px`);
+  }
+  cinta.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    posicion.focus({ focusVisible: false });
+    cinta.setPointerCapture(e.pointerId);
+    ir(segundoBajo(e));
+  });
+  cinta.addEventListener("pointermove", (e) => {
+    mostrarPunta(e);
+    if (cinta.hasPointerCapture(e.pointerId)) ir(segundoBajo(e));
+  });
+  for (const fin of ["pointerleave", "pointerup", "pointercancel"]) {
+    cinta.addEventListener(fin, (e) => {
+      if (fin !== "pointerup" || e.pointerType !== "mouse") punta.hidden = true;
+    });
+  }
+
+  function pintarEstado() {
+    const anda = !video.paused && !video.ended;
+    raiz.classList.toggle("andando", anda);
+    for (const boton of botones("tocar")) {
+      if (boton.classList.contains("mando")) boton.setAttribute("aria-label", anda ? "Pausar" : "Reproducir");
+    }
+  }
+  video.addEventListener("play", () => {
+    raiz.classList.remove("sin-empezar");
+    pintarEstado();
+    pintarMientrasAnda();
+  });
+  for (const suceso of ["pause", "ended"]) video.addEventListener(suceso, pintarEstado);
+  video.addEventListener("seeked", pintar);
+  video.addEventListener("loadedmetadata", medir);
+  video.addEventListener("volumechange", () => {
+    const callado = video.muted || video.volume === 0;
+    raiz.classList.toggle("callado", callado);
+    botones("silencio")[0].setAttribute("aria-pressed", callado);
+  });
+  for (const suceso of ["waiting", "playing", "canplay", "error"]) {
+    video.addEventListener(suceso, () => raiz.classList.toggle("esperando", suceso === "waiting"));
+  }
+  video.addEventListener("error", () => { $(".fallo-video", raiz).hidden = false; });
+  video.addEventListener("loadstart", () => { $(".fallo-video", raiz).hidden = true; });
+
+  const final = $(".final", raiz);
+  if (final) {
+    video.addEventListener("ended", () => { final.hidden = false; });
+    for (const suceso of ["play", "seeking"]) video.addEventListener(suceso, () => { final.hidden = true; });
+  }
+
+  let quieto;
+  function despertar() {
+    raiz.classList.remove("quieto");
+    clearTimeout(quieto);
+    quieto = setTimeout(() => raiz.classList.add("quieto"), 2500);
+  }
+  for (const suceso of ["pointermove", "pointerdown", "keydown", "focusin"]) raiz.addEventListener(suceso, despertar);
+  document.addEventListener("fullscreenchange", () => {
+    botones("entera")[0].setAttribute("aria-pressed", document.fullscreenElement === raiz);
+    despertar();
+  });
+
+  if (!document.pictureInPictureEnabled) botones("flotante")[0].hidden = true;
+  if (!raiz.requestFullscreen && !video.webkitEnterFullscreen) botones("entera")[0].hidden = true;
+
+  medir();
+  if (video.error) $(".fallo-video", raiz).hidden = false;
+
+  return {
+    video,
+    cinta,
+    ir,
+    colocar,
+    alMoverse: (oyente) => { oyentes.push(oyente); oyente(video.currentTime); },
+  };
+}
+"##

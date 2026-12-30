@@ -1,0 +1,16 @@
+namespace paginas
+
+priv const BIBLIOTECA_JS: str = r##"
+import { $$, confirmarBorrado, esperarCambio, intentar, pedir } from "./comun.js";
+
+for (const video of $$(".video")) esperarCambio(video.dataset.id, video.dataset.estado);
+
+document.addEventListener("click", async (e) => {
+  const boton = e.target.closest("[data-borrar]");
+  if (!boton || !(await confirmarBorrado(boton.dataset.titulo))) return;
+  await intentar(boton, async () => {
+    await pedir("DELETE", `/api/videos/${boton.dataset.borrar}`);
+    location.reload();
+  });
+});
+"##

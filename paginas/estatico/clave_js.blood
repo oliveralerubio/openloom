@@ -1,0 +1,25 @@
+namespace paginas
+
+priv const CLAVE_JS: str = r##"
+import { $, pedir } from "./comun.js";
+
+const formulario = $(".pedir-clave");
+const campo = $("input", formulario);
+const boton = $("button", formulario);
+const fallo = $(".fallo", formulario);
+
+formulario.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  boton.disabled = true;
+  fallo.textContent = "";
+  try {
+    await pedir("POST", `/${formulario.dataset.id}/clave`, { clave: campo.value.trim() });
+    location.reload();
+  } catch (error) {
+    fallo.textContent = error.message;
+    campo.setAttribute("aria-invalid", "true");
+    campo.select();
+    boton.disabled = false;
+  }
+});
+"##

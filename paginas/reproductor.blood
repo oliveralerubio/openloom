@@ -1,0 +1,85 @@
+/// El reproductor: la imagen arriba y, debajo de ella, la cinta y los botones. Nada tapa el video.
+namespace paginas
+
+priv struct Pista {
+    subtitulos: bool
+    capitulos: Vec<nucleo.Capitulo>
+    marcas: html.Html = html.Html.empty()
+    final: html.Html = html.Html.empty()
+}
+
+priv fn reproductor(v: nucleo.Video, p: Pista) -> html.Html {
+    let id = v.id
+    let ancho = if v.ancho == 0 || v.alto == 0 { 16 } else { v.ancho }
+    let alto = if v.ancho == 0 || v.alto == 0 { 9 } else { v.alto }
+    let duracion = nucleo.reloj(v.duracion_ms)
+    let pista = if p.subtitulos {
+        html"""
+        <track kind="subtitles" src="/$id/subtitulos.vtt" srclang="es" label="Subtítulos">
+        """
+    } else {
+        html.Html.empty()
+    }
+    let boton_subtitulos = if p.subtitulos {
+        html"""
+        <button type="button" class="mando" data-hacer="subtitulos" aria-pressed="false" aria-label="Subtítulos" title="Subtítulos (c)">${icono("subtitulos")}</button>
+        """
+    } else {
+        html.Html.empty()
+    }
+    let cortes = html.each(p.capitulos) { c =>
+        html"""
+        <span class="corte" data-segundo="${segundos(c.desde_ms)}" data-titulo="${c.titulo}"></span>
+        """
+    }
+    html"""
+    <section class="reproductor sin-empezar" data-id="$id" data-duracion="${v.duracion_ms}" aria-label="Reproductor">
+    <div class="cuadro">
+    <video src="/$id/video" poster="/$id/miniatura" width="$ancho" height="$alto" preload="metadata" playsinline>$pista</video>
+    <button type="button" class="empezar" data-hacer="tocar" aria-label="Reproducir">${icono("tocar")}</button>
+    ${p.final}
+    <p class="fallo-video" role="alert" hidden>No se pudo cargar el video. <button type="button" class="boton" data-hacer="reintentar">Intentar otra vez</button></p>
+    </div>
+    <div class="mandos">
+    <div class="cinta">
+    <div class="marcas" aria-hidden="true">${p.marcas}</div>
+    <div class="banda">$cortes</div>
+    <span class="aguja" aria-hidden="true"></span>
+    <span class="punta" aria-hidden="true" hidden></span>
+    <input type="range" class="posicion" min="0" max="${segundos(v.duracion_ms)}" value="0" step="any" aria-label="Momento del video" aria-valuetext="0:00 de $duracion">
+    </div>
+    <div class="botones">
+    <button type="button" class="mando" data-hacer="tocar" aria-label="Reproducir" title="Reproducir o pausar (espacio)"><span class="ver-tocar">${icono("tocar")}</span><span class="ver-pausa">${icono("pausa")}</span></button>
+    <span class="tiempo"><span class="ahora">0:00</span> / <span class="total">$duracion</span></span>
+    <span class="capitulo-actual"></span>
+    <label class="velocidad" title="Velocidad (&lt; y &gt;)"><span class="oculto">Velocidad</span>
+    <select>
+    <option value="0.75">0,75×</option>
+    <option value="1" selected>1×</option>
+    <option value="1.25">1,25×</option>
+    <option value="1.5">1,5×</option>
+    <option value="1.75">1,75×</option>
+    <option value="2">2×</option>
+    </select></label>
+    <button type="button" class="mando" data-hacer="silencio" aria-pressed="false" aria-label="Silenciar" title="Silenciar (m)"><span class="ver-sonido">${icono("sonido")}</span><span class="ver-silencio">${icono("silencio")}</span></button>
+    $boton_subtitulos
+    <button type="button" class="mando" data-hacer="flotante" aria-label="Ver en ventana flotante" title="Ventana flotante">${icono("flotante")}</button>
+    <button type="button" class="mando" data-hacer="entera" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa (f)">${icono("entera")}</button>
+    </div>
+    </div>
+    </section>
+    """
+}
+
+/// El botón propio del final, solo si tiene texto y lleva a una página web.
+priv fn boton_final(v: nucleo.Video) -> html.Html {
+    let texto = v.boton_texto.trim()
+    if texto.is_empty() { return html.Html.empty() }
+    let .Some(enlace) = enlace_seguro(v.boton_enlace) else { return html.Html.empty() }
+    html"""
+    <div class="final" hidden>
+    <a class="boton principal" href="$enlace" target="_blank" rel="noopener noreferrer">$texto</a>
+    <button type="button" class="boton" data-hacer="tocar">Ver otra vez</button>
+    </div>
+    """
+}

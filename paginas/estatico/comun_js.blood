@@ -1,0 +1,103 @@
+namespace paginas
+
+priv const COMUN_JS: str = r##"
+export const $ = (selector, en = document) => en.querySelector(selector);
+export const $$ = (selector, en = document) => [...en.querySelectorAll(selector)];
+
+export function reloj(segundos) {
+  const s = Math.max(0, Math.floor(segundos));
+  const dos = (n) => String(n).padStart(2, "0");
+  return s >= 3600
+    ? `${Math.floor(s / 3600)}:${dos(Math.floor(s / 60) % 60)}:${dos(s % 60)}`
+    : `${Math.floor(s / 60)}:${dos(s % 60)}`;
+}
+
+let borrarAviso;
+export function avisar(texto) {
+  const aviso = $(".aviso");
+  aviso.textContent = texto;
+  clearTimeout(borrarAviso);
+  borrarAviso = setTimeout(() => { aviso.textContent = ""; }, 6000);
+}
+
+export async function pedir(metodo, ruta, cuerpo) {
+  let respuesta;
+  try {
+    respuesta = await fetch(ruta, {
+      method: metodo,
+      headers: cuerpo === undefined ? {} : { "Content-Type": "application/json" },
+      body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+    });
+  } catch {
+    throw new Error("No hay conexión. Inténtalo otra vez.");
+  }
+  const datos = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) throw new Error(datos?.error || "No se pudo hacer. Inténtalo otra vez.");
+  return datos;
+}
+
+export async function intentar(boton, accion) {
+  if (boton) boton.disabled = true;
+  try {
+    await accion();
+    return true;
+  } catch (fallo) {
+    avisar(fallo.message);
+    return false;
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
+export async function copiar(boton, texto) {
+  try {
+    await navigator.clipboard.writeText(texto);
+  } catch {
+    avisar(`No se pudo copiar. Cópialo a mano: ${texto}`);
+    return;
+  }
+  avisar("Copiado");
+  boton.classList.add("copiado");
+  setTimeout(() => boton.classList.remove("copiado"), 1800);
+}
+
+document.addEventListener("click", (e) => {
+  const boton = e.target.closest("[data-copiar]");
+  if (boton) copiar(boton, boton.dataset.copiar);
+});
+
+export function confirmar({ titulo, texto, si }) {
+  const dialogo = $("dialog.confirmar");
+  $("h2", dialogo).textContent = titulo;
+  $("p", dialogo).textContent = texto;
+  $("[value=si]", dialogo).textContent = si;
+  dialogo.returnValue = "";
+  dialogo.showModal();
+  return new Promise((listo) => {
+    dialogo.addEventListener("close", () => listo(dialogo.returnValue === "si"), { once: true });
+  });
+}
+
+export const confirmarBorrado = (titulo) => confirmar({
+  titulo: `¿Borrar «${titulo}»?`,
+  texto: "El enlace dejará de funcionar. No se puede deshacer.",
+  si: "Borrar",
+});
+
+const escribiendo = () => document.activeElement?.matches("input, textarea") || $("dialog[open]");
+
+export function esperarCambio(id, estado) {
+  if (estado !== "grabando" && estado !== "procesando") return;
+  const mirar = async () => {
+    if (!document.hidden) {
+      const ahora = await pedir("GET", `/${id}/estado`).catch(() => null);
+      if (ahora && ahora.estado !== estado && !escribiendo()) {
+        location.reload();
+        return;
+      }
+    }
+    setTimeout(mirar, 2000);
+  };
+  setTimeout(mirar, 2000);
+}
+"##

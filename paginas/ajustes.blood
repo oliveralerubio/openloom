@@ -1,0 +1,230 @@
+/// Los ajustes de un video.
+namespace paginas
+
+/// Un video con lo que solo ve su dueña.
+pub struct Ficha {
+    pub video: nucleo.Video,
+    pub capitulos: Vec<nucleo.Capitulo>,
+    pub comentarios: Vec<nucleo.Comentario>,
+    pub visitas: Vec<nucleo.Visita>,
+    pub con_subtitulos: bool,
+    pub espacios: Vec<str>,
+}
+
+/// `GET /biblioteca/{id}`. `ahora` son segundos desde 1970.
+pub fn pagina_ajustes(f: Ficha, base: str, ahora: i64) -> str {
+    let id = f.video.id
+    let titulo = titulo_de(f.video)
+    let listo = estado_de(f.video) is .Listo
+    let sala = if listo {
+        html.Html.concat([reproductor(f.video, Pista { subtitulos: f.con_subtitulos, capitulos: f.capitulos.clone() }), recorte(f.video)])
+    } else {
+        html"""
+        <div class="aviso-estado">${estado_duena(f.video)}</div>
+        """
+    }
+    let descargar = if listo {
+        html"""
+        <a class="boton" href="/$id/video?descargar=1" download>Descargar</a>
+        """
+    } else {
+        html.Html.empty()
+    }
+    let cuerpo = html"""
+        <header class="cabecera"><a class="inicio" href="/biblioteca" aria-label="toma, tu biblioteca">${marca()}</a></header>
+        <main class="ajustes" data-id="$id" data-estado="${f.video.estado}">
+        <header class="titular">
+        <h1>$titulo</h1>
+        <div class="fila acciones">
+        ${copiar("Copiar enlace", "$base/$id", "boton principal")}
+        <a class="boton" href="/$id">Ver como los demás</a>
+        $descargar
+        </div>
+        </header>
+        <div class="taller">$sala
+        ${visitas(f)}
+        ${comentarios_duena(f.comentarios)}
+        </div>
+        <div class="opciones">
+        ${datos(f)}
+        ${permisos(f.video, ahora)}
+        ${clave(f.video)}
+        ${boton_propio(f.video)}
+        <section>
+        <h2>Borrar</h2>
+        <p>El enlace deja de funcionar y el video desaparece del servidor.</p>
+        <button type="button" class="boton peligro" data-borrar="$id" data-titulo="$titulo">Borrar el video</button>
+        </section>
+        </div>
+        </main>
+        ${confirmacion()}
+        """
+    documento(Cabeza { titulo: titulo, clase: "pagina-ajustes", guion: "ajustes.js" }, cuerpo)
+}
+
+priv fn estado_duena(v: nucleo.Video) -> html.Html {
+    match estado_de(v) {
+        .Grabando => html"""
+        <h2>Se está grabando</h2><p>Al parar, el video aparecerá aquí solo.</p>
+        """,
+        .Procesando => html"""
+        <h2>Preparando el video</h2><p>Aparecerá aquí solo.</p>
+        """,
+        .Fallido | .Listo => html"""
+        <h2>No se pudo preparar</h2><p>Lo que se subió sigue en el servidor y el original en tu PC. Prueba a subirlo otra vez con <code>toma subir</code>.</p>
+        """,
+    }
+}
+
+priv fn datos(f: Ficha) -> html.Html {
+    let opciones = html.each(f.espacios) { e =>
+        html"""
+        <option value="$e"></option>
+        """
+    }
+    html"""
+    <form class="cambios">
+    <h2>Título y espacio</h2>
+    <label for="titulo">Título</label>
+    <input id="titulo" name="titulo" value="${f.video.titulo}" maxlength="200" required>
+    <label for="espacio">Espacio</label>
+    <input id="espacio" name="espacio" value="${f.video.espacio}" maxlength="60" list="espacios" autocomplete="off" required>
+    <datalist id="espacios">$opciones</datalist>
+    <button class="boton">Guardar</button>
+    </form>
+    """
+}
+
+priv fn permisos(v: nucleo.Video, ahora: i64) -> html.Html {
+    html"""
+    <section>
+    <h2>Caducidad y comentarios</h2>
+    <label class="interruptor"><input type="checkbox" role="switch" name="conservar" ${html.flag("checked", v.caduca.is_none())}><span>Conservar siempre<small class="caducidad">${caducidad(v.caduca, ahora)}</small></span></label>
+    <label class="interruptor"><input type="checkbox" role="switch" name="comentarios_abiertos" ${html.flag("checked", v.comentarios_abiertos)}><span>Permitir comentarios y reacciones</span></label>
+    </section>
+    """
+}
+
+priv fn clave(v: nucleo.Video) -> html.Html {
+    let botones = if v.con_clave {
+        html"""
+        <p>Solo lo ve quien tenga la clave.</p>
+        <div class="fila"><button type="button" class="boton" data-clave="poner">Crear otra clave</button><button type="button" class="boton" data-clave="quitar">Quitar la clave</button></div>
+        """
+    } else {
+        html"""
+        <p>Lo ve cualquiera que tenga el enlace.</p>
+        <button type="button" class="boton" data-clave="poner">Poner una clave</button>
+        """
+    }
+    html"""
+    <section class="clave">
+    <h2>Clave</h2>
+    <div class="clave-actual">$botones</div>
+    <div class="clave-nueva" hidden>
+    <p>Cópiala ahora. No se vuelve a mostrar.</p>
+    <div class="fila"><output class="secreto"></output>${copiar("Copiar clave", "", "boton")}</div>
+    </div>
+    </section>
+    """
+}
+
+priv fn boton_propio(v: nucleo.Video) -> html.Html {
+    html"""
+    <form class="cambios">
+    <h2>Botón al final del video</h2>
+    <label for="boton_texto">Qué dice</label>
+    <input id="boton_texto" name="boton_texto" value="${v.boton_texto}" maxlength="60" placeholder="Agenda una llamada">
+    <label for="boton_enlace">A dónde lleva</label>
+    <input id="boton_enlace" name="boton_enlace" type="url" value="${v.boton_enlace}" maxlength="2000" placeholder="https://" pattern="[hH][tT][tT][pP][sS]?://.+" title="Un enlace que empiece por https://">
+    <p class="dato">Sin texto o sin enlace, no aparece.</p>
+    <button class="boton">Guardar</button>
+    </form>
+    """
+}
+
+/// Los límites van en segundos enteros; el último incluye el segundo a medias.
+priv fn recorte(v: nucleo.Video) -> html.Html {
+    let fin = (v.duracion_ms + 999) / 1000
+    if fin < 2 { return html.Html.empty() }
+    let ultimo = nucleo.reloj(fin * 1000)
+    html"""
+    <form class="recorte" autocomplete="off" aria-labelledby="recorte-titulo">
+    <h2 id="recorte-titulo">Recortar</h2>
+    <div class="corte-lado">
+    <label for="desde">Empieza en <output class="desde-reloj">0:00</output></label>
+    <input id="desde" name="desde" type="range" min="0" max="$fin" value="0" step="1">
+    <button type="button" class="enlace" data-aqui="desde">Usar el momento actual</button>
+    </div>
+    <div class="corte-lado">
+    <label for="hasta">Termina en <output class="hasta-reloj">$ultimo</output></label>
+    <input id="hasta" name="hasta" type="range" min="0" max="$fin" value="$fin" step="1">
+    <button type="button" class="enlace" data-aqui="hasta">Usar el momento actual</button>
+    </div>
+    <div class="fila">
+    <button type="button" class="boton" data-hacer-recorte="ver">Ver cómo queda</button>
+    <button class="boton principal" disabled>Recortar</button>
+    <span class="dato">Queda en <span class="queda">$ultimo</span></span>
+    </div>
+    </form>
+    """
+}
+
+priv fn visitas(f: Ficha) -> html.Html {
+    let n = f.visitas.len()
+    if n == 0 {
+        return html"""
+        <section class="visitas"><h2>Visitas</h2><p>Nadie lo ha visto todavía.</p></section>
+        """
+    }
+    let alcances = [std.num.min(v.segundo * 1000, f.video.duracion_ms) for v in f.visitas]
+    alcances.sort()
+    let mitad = alcances[n / 2]
+    let hasta_el_final: u64 = 0
+    for a in alcances {
+        if llego_al_final(a, f.video.duracion_ms) { hasta_el_final += 1 }
+    }
+    let final = if hasta_el_final == 0 { "Nadie llegó al final" } else if hasta_el_final == 1 { "1 llegó al final" } else { "$hasta_el_final llegaron al final" }
+    let resumen = if n == 1 {
+        "Llegó hasta ${nucleo.reloj(mitad)}."
+    } else {
+        "La mitad llegó a ${nucleo.reloj(mitad)} o más. $final."
+    }
+    let barras = curva(alcances, f.video.duracion_ms)
+    html"""
+    <section class="visitas">
+    <h2>${cuantos(n, "visita", "visitas")}</h2>
+    <p>$resumen</p>
+    <svg class="curva" viewBox="0 0 $COLUMNAS 100" preserveAspectRatio="none" aria-hidden="true"><path d="$barras"/></svg>
+    <p class="dato extremos" aria-hidden="true"><span>0:00</span><span>${nucleo.reloj(f.video.duracion_ms)}</span></p>
+    </section>
+    """
+}
+
+priv const COLUMNAS: u64 = 60
+
+/// El navegador avisa cada segundo, así que el último aviso puede quedar un poco antes del final.
+priv fn llego_al_final(alcance_ms: u64, duracion_ms: u64) -> bool { alcance_ms + 2000 >= duracion_ms }
+
+/// Qué parte de las visitas seguía viendo en cada columna del video.
+priv fn curva(alcances: Vec<u64>, duracion_ms: u64) -> str {
+    let d = "M0 100"
+    for i in 0..COLUMNAS {
+        let en = duracion_ms * i / COLUMNAS
+        let siguen: u64 = 0
+        for a in alcances {
+            if a >= en || llego_al_final(a, duracion_ms) { siguen += 1 }
+        }
+        d.push("V${100 - siguen * 100 / alcances.len()}H${i + 1}")
+    }
+    d.push("V100Z")
+    d
+}
+
+priv fn comentarios_duena(comentarios: Vec<nucleo.Comentario>) -> html.Html {
+    if comentarios.is_empty() { return html.Html.empty() }
+    let filas = html.each(comentarios) { c => comentario(c, true) }
+    html"""
+    <section class="conversacion"><h2>Comentarios</h2><ol class="comentarios">$filas</ol></section>
+    """
+}

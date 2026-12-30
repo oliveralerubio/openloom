@@ -1,1 +1,128 @@
+/// Lo que comparten todas las páginas: el documento, los textos y los iconos.
 namespace paginas
+
+/// Bogotá no cambia de hora en el año.
+priv const BOGOTA_S: i64 = -18000
+priv const DIA_S: i64 = 86400
+
+/// Lo que cada página decide de la cabecera. `vista_previa` es lo que enseñan Slack o WhatsApp.
+priv struct Cabeza {
+    titulo: str
+    clase: str
+    guion: str = ""
+    vista_previa: html.Html = html.Html.empty()
+}
+
+priv fn documento(c: Cabeza, cuerpo: html.Html) -> str {
+    let guion = if c.guion.is_empty() {
+        html.Html.empty()
+    } else {
+        html"""
+        <script type="module" src="/estatico/${c.guion}"></script>
+        """
+    }
+    let h = html"""
+        <!DOCTYPE html>
+        <html lang="es">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta name="robots" content="noindex">
+        <meta name="color-scheme" content="light dark">
+        <title>${c.titulo}</title>
+        ${c.vista_previa}
+        <link rel="icon" href="/estatico/icono.svg" type="image/svg+xml">
+        <link rel="stylesheet" href="/estatico/toma.css">
+        $guion
+        </head>
+        <body class="${c.clase}">
+        $cuerpo
+        <p class="aviso" role="status"></p>
+        </body>
+        </html>
+        """
+    h.into_str()
+}
+
+/// El enlace si es `http` o `https`; cualquier otra cosa no se enlaza.
+priv fn enlace_seguro(enlace: str) -> Option<str> {
+    let limpio = (html.Url.parse(enlace) ?? html.Url.invalid()).into_str()
+    let minusculas = std.text.ascii_lower_str(limpio)
+    if minusculas.starts_with("https://") || minusculas.starts_with("http://") { .Some(limpio) } else { .None }
+}
+
+priv fn titulo_de(v: nucleo.Video) -> str {
+    let t = v.titulo.trim()
+    if t.is_empty() { "Video sin título" } else { t }
+}
+
+priv fn autor_de(c: nucleo.Comentario) -> str {
+    let a = c.autor.trim()
+    if a.is_empty() { "Alguien" } else { a }
+}
+
+priv fn estado_de(v: nucleo.Video) -> nucleo.Estado {
+    nucleo.Estado.leer(v.estado) ?? .Fallido
+}
+
+priv fn cuantos(n: u64, uno: str, varios: str) -> str {
+    if n == 1 { "1 $uno" } else { "$n $varios" }
+}
+
+/// `10 de diciembre de 2026`, en la hora de Bogotá.
+priv fn fecha(s: i64) -> str {
+    let meses: Vec<str> = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+    let d = std.time.utc(std.time.Timestamp { ns: (s + BOGOTA_S) * 1_000_000_000 }).date
+    "${d.day.to_u64()} de ${meses[(d.month - 1).to_u64()]} de ${d.year}"
+}
+
+priv fn caducidad(caduca: Option<i64>, ahora: i64) -> str {
+    let .Some(c) = caduca else { return "Se conserva" }
+    let dias = (c - ahora) / DIA_S
+    if dias < 1 { "Caduca hoy" } else if dias == 1 { "Caduca mañana" } else { "Caduca en $dias días" }
+}
+
+priv fn segundos(ms: u64) -> u64 { ms / 1000 }
+
+priv fn icono(nombre: str) -> html.Html {
+    let d = match nombre {
+        "tocar" => "M7 4.5v15l12-7.5z",
+        "pausa" => "M8 5v14M16 5v14",
+        "sonido" => "M4 9.5v5h3.5L12 19V5L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11",
+        "silencio" => "M4 9.5v5h3.5L12 19V5L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5",
+        "subtitulos" => "M3 5.500h18v13H3zM6.500 14.500h5M14 14.500h3.500M6.500 11h2.500M11.500 11h6",
+        "flotante" => "M21 11V5H3v14h7M13 14h8v5h-8z",
+        "entera" => "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+        "candado" => "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3",
+        _ => "M4 9V5h4M20 15v4h-4M12 12h.01",
+    }
+    html.Html.raw_trusted("<svg class=\"icono\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"$d\"/></svg>")
+}
+
+priv fn copiar(texto: str, valor: str, clase: str) -> html.Html {
+    html"""
+    <button type="button" class="$clase copiar" data-copiar="$valor"><span>$texto</span><span class="hecho" aria-hidden="true">Copiado</span></button>
+    """
+}
+
+/// Pregunta antes de lo que no se puede deshacer. El guion de la página pone el texto.
+priv fn confirmacion() -> html.Html {
+    html"""
+    <dialog class="confirmar" aria-labelledby="confirmar-titulo" aria-describedby="confirmar-texto">
+    <form method="dialog">
+    <h2 id="confirmar-titulo"></h2>
+    <p id="confirmar-texto"></p>
+    <div class="fila">
+    <button class="boton" value="no" autofocus>Cancelar</button>
+    <button class="boton peligro" value="si"></button>
+    </div>
+    </form>
+    </dialog>
+    """
+}
+
+priv fn marca() -> html.Html {
+    html"""
+    <span class="marca-toma">${icono("marca")}toma</span>
+    """
+}
