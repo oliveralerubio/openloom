@@ -1,0 +1,6 @@
+.blood/
+destino/
+target/
+*.mp4
+*.db
+decisions.tsv
