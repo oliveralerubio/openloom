@@ -1,0 +1,87 @@
+window.burbuja {
+  background: none;
+}
+
+.cuenta {
+  min-width: @LADO@px;
+  min-height: @LADO@px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72);
+  color: white;
+  font-size: @LETRA@px;
+  font-weight: 700;
+}
+
+.barra {
+  padding: 5px;
+  border: 1px solid @BORDE@;
+  border-radius: 12px;
+  background: @FONDO@;
+  color: @TEXTO@;
+}
+
+.barra label {
+  font-size: 14px;
+}
+
+.barra .tiempo {
+  padding: 0 2px 0 6px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+.barra .tiempo.quieto {
+  opacity: 0.5;
+}
+
+.barra button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  color: @TEXTO@;
+  -gtk-icon-size: 16px;
+}
+
+.barra button:hover {
+  background: alpha(@TEXTO@, 0.14);
+}
+
+.barra button:active {
+  background: alpha(@TEXTO@, 0.24);
+}
+
+.barra button:disabled {
+  opacity: 0.35;
+}
+
+.barra button.parar {
+  color: @PELIGRO@;
+  -gtk-icon-size: 20px;
+}
+
+.barra button.activo {
+  background: @ACENTO@;
+  color: @FONDO@;
+}
+
+.barra button.confirmar {
+  padding: 0 10px;
+  background: @PELIGRO@;
+  color: @FONDO@;
+  font-weight: 700;
+}
+
+.pista > contents {
+  padding: 4px 9px;
+  border: 1px solid @BORDE@;
+  border-radius: 8px;
+  background: @FONDO@;
+  box-shadow: none;
+  color: @TEXTO@;
+  font-size: 13px;
+}

@@ -1,0 +1,19 @@
+[package]
+name = "burbuja"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+async-channel = "2.5"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+gtk4-layer-shell = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+turbojpeg = { version = "1.6", default-features = false, features = ["pkg-config"] }
+v4l = "0.14"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
