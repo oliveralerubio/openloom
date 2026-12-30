@@ -1,0 +1,170 @@
+/// Lleva una grabación hasta el final desde donde se haya quedado. Repetirlo no hace nada.
+namespace toma
+
+pub enum Final {
+    Completa { enlace: str }
+    /// Lo termina el timer.
+    Pendiente { causa: str }
+    /// Otro proceso la está terminando.
+    Ajena
+}
+
+priv const FALLO_TEXTO_MAX: u64 = 3
+
+/// Sube lo que falte. Mientras se graba no se rinde nunca; después, tras `paciencia` fallos seguidos.
+priv fn subir(dir: str, mut cuenta: Cuenta, paciencia: u64) -> Option<str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Http } fails { Falla, std.sys.IoError } {
+    let s = leer_subida(dir)?
+    let posicion: Option<u64> = .None
+    let fallos: u64 = 0
+    loop {
+        let ficha = leer_ficha(dir)?
+        let paso = siguiente(ficha.fase, s, posicion, largo(ficha.archivo), nucleo.TRAMO_MAX)
+        if paso is .Fin { return .None }
+        if paso is .Esperar {
+            dormir(300)
+            continue
+        }
+        let antes = s.clone()
+        let causa = match (try pedir_paso(dir, ficha, paso, s, mut cuenta)) {
+            .Ok(r) => recibir(paso, r, mut s, mut posicion)
+            .Err(e) => {
+                posicion = .None
+                e.causa.clone()
+            }
+        }
+        if s != antes { guardar_subida(dir, s)? }
+        if causa.is_empty() {
+            fallos = 0
+            // Sin esto se abriría una conexión por cada pedacito.
+            if ficha.fase is .Grabando { dormir(1_000) }
+            continue
+        }
+        fallos += 1
+        // La fase pudo cambiar mientras se pedía.
+        if !(leer_ficha(dir)?.fase is .Grabando) && fallos >= paciencia { return .Some(causa) }
+        dormir(std.num.min(fallos, 5).to_i64() * 1_000)
+    }
+}
+
+priv fn pedir_paso(dir: str, f: Ficha, paso: Paso, s: Subida, mut cuenta: Cuenta) -> Respuesta
+    needs { std.sys.Fs, std.sys.Process, Http } fails { SinRed } {
+    let video = "/api/videos/${s.id}"
+    match paso {
+        .Crear => cuenta.pedir("POST", "/api/videos", [], .Json { texto: std.json.encode(nucleo.Nuevo { titulo: f.titulo.clone(), espacio: f.espacio.clone() }) }, 30)?
+        .Preguntar => cuenta.pedir("GET", "$video/crudo", [], .Nada, 30)?
+        .Mandar { desde, largo } => {
+            let tramo = std.path.join(dir, "tramo.bin")
+            copiar_tramo(f.archivo, desde, largo, tramo) catch { std.sys.IoError { .. } => fail SinRed { causa: "no se pudo leer ${f.archivo}" } }
+            cuenta.pedir("PATCH", "$video/crudo", ["Toma-Posicion: $desde"], .Archivo { ruta: tramo }, 1_800)?
+        }
+        .Cerrar(bytes) => cuenta.pedir("POST", "$video/cerrar", [], .Json { texto: std.json.encode(nucleo.Cierre { bytes: bytes }) }, 60)?
+        .Borrar => cuenta.pedir("DELETE", video, [], .Nada, 30)?
+        _ => Respuesta { estado: 0 }
+    }
+}
+
+priv fn copiar_tramo(archivo: str, desde: u64, cuanto: u64, destino: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(archivo, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write(destino, std.sys.Fs.read_exact_at(fd, desde, cuanto)?)?
+}
+
+/// Sube, transcribe y borra la carpeta. Si `presente`, Oliver acaba de grabar y se le puede avisar.
+priv fn completar(dir: str, cfg: Config, mut cuenta: Cuenta, paciencia: u64, presente: bool) -> Final
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Http } fails { Falla, std.sys.IoError } {
+    let candado = std.sys.Fs.try_lock_path(std.path.join(dir, "trabajo"))?
+    let .Some(candado) = candado else { return .Ajena }
+    defer std.sys.Fs.Lock.release(move candado)
+    if subir(dir, mut cuenta, paciencia)? is .Some(causa) {
+        if presente && leer_ficha(dir)?.fase is .Grabada { avisar_fallo("La grabación aún no está en línea", "$causa. Está guardada aquí y se subirá sola.") }
+        return .Pendiente { causa: causa }
+    }
+    let ficha = leer_ficha(dir)?
+    let s = leer_subida(dir)?
+    if ficha.fase is .Descartada { quitar(ficha.archivo)? }
+    if ficha.fase is .Grabada && s.cerrada {
+        if !ficha.enlace_dado { avisar_enlace("Tu grabación ya está en línea", ficha.titulo, s.enlace) }
+        if poner_texto(dir, ficha, s, cfg, mut cuenta)? is .Some(causa) { return .Pendiente { causa: causa } }
+    }
+    std.sys.Fs.remove_tree(dir)?
+    .Completa { enlace: s.enlace }
+}
+
+/// Transcribe y manda el texto. Tras tres intentos fallidos el video se queda sin él.
+priv fn poner_texto(dir: str, f: Ficha, s: Subida, cfg: Config, mut cuenta: Cuenta) -> Option<str>
+    needs { std.sys.Fs, std.sys.Process, Http } fails { std.sys.IoError } {
+    let ruta = std.path.join(dir, "texto.json")
+    if !std.sys.Fs.exists(ruta)? {
+        if s.intentos_texto >= FALLO_TEXTO_MAX { return .None }
+        // Antes de intentarlo: si algo tumba el equipo, también cuenta.
+        guardar_subida(dir, Subida { intentos_texto: s.intentos_texto + 1, ..s.clone() })?
+        // Los modelos ocupan la tarjeta gráfica: de uno en uno.
+        let turno = std.sys.Fs.lock_path(std.path.join(std.path.parent(dir) ?? dir, "modelos"))?
+        defer std.sys.Fs.Lock.release(move turno)
+        match (try hacer_texto(f.archivo, dir, cfg.modelo)) {
+            .Ok(.Some(t)) => std.sys.Fs.write_atomic(ruta, std.json.encode(t))?
+            .Ok(.None) => return .None
+            .Err(e) => return .Some(e.causa.clone())
+        }
+    }
+    let .Ok(texto) = try std.text.from_utf8(std.sys.Fs.read(ruta)?) else { return .Some("no se entiende $ruta") }
+    match (try cuenta.pedir("PUT", "/api/videos/${s.id}/texto", [], .Json { texto: texto }, 60)) {
+        .Ok(r) => if r.estado >= 500 || r.estado == 429 || r.estado == 401 { .Some(causa_de(r)) } else { .None }
+        .Err(e) => .Some(e.causa.clone())
+    }
+}
+
+/// Una grabación que se quedó a medias porque su `toma` murió. El archivo vale hasta donde llegó.
+priv fn rescatar(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Falla, std.sys.IoError } {
+    let f = leer_ficha(dir)?
+    if !(f.fase is .Grabando) { return }
+    // La grabadora puede estar cerrando todavía: se espera a que deje de crecer.
+    loop {
+        let antes = largo(f.archivo)
+        dormir(2_000)
+        if largo(f.archivo) == antes { break }
+    }
+    f.fase = if largo(f.archivo) == 0 { .Descartada } else { .Grabada }
+    guardar_ficha(dir, f)?
+}
+
+/// Termina todo lo pendiente. Sale con 1 si algo sigue sin poder terminarse.
+priv fn sincronizar(r: Rutas, cfg: Config) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, Http } fails { std.sys.IoError } {
+    privada(r.estado)?
+    let candado = std.sys.Fs.try_lock_path(std.path.join(r.estado, "grabando"))?
+    if move candado is .Some(l) {
+        devolver_silencio(r.estado)
+        for dir in pendientes(r.estado) {
+            try { rescatar(dir)? } catch {
+                Falla { causa } => std.sys.Stdio.eprintln(causa)
+                std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("$path: ${std.sys.IoKind.message(kind)}")
+            }
+        }
+        std.sys.Fs.Lock.release(move l)
+    }
+    let cuenta = Cuenta.nueva(cfg)
+    let codigo: u8 = 0
+    for dir in pendientes(r.estado) {
+        let nombre = std.path.file_name(dir) ?? dir
+        let causa = try {
+            if leer_ficha(dir)?.fase is .Grabando { continue }
+            match completar(dir, cfg, mut cuenta, 3, false)? {
+                .Completa(enlace) => {
+                    decir("$nombre: terminada $enlace")
+                    ""
+                }
+                .Ajena => ""
+                .Pendiente(causa) => causa.clone()
+            }
+        } catch {
+            Falla { causa } => causa.clone()
+            std.sys.IoError { path, kind } => "$path: ${std.sys.IoKind.message(kind)}"
+        }
+        if !causa.is_empty() {
+            std.sys.Stdio.eprintln("$nombre: $causa")
+            codigo = 1
+        }
+    }
+    codigo
+}

@@ -1,3 +1,182 @@
 namespace toma
 
-pub fn main() {}
+/// Algo que Oliver puede leer tal cual.
+@derive(Show)
+pub struct Falla { causa: str }
+
+const AYUDA: str = """
+    toma                      empieza; si ya graba, para
+    toma grabar [--region|--ventana|--pantalla|--camara] [--sin-camara]
+                [--audio micro|pc|ambos|nada] [--espacio E]
+    toma parar | pausa | reiniciar | descartar | dibujar
+    toma lista [--espacio E]
+    toma abrir [ID] | copiar [ID] | borrar ID     sin ID, la última
+    toma subir ARCHIVO.mp4 [--espacio E]
+    toma sincronizar          termina lo que quedó a medias
+    toma estado [--json]
+
+    Se configura en ~/.config/toma/toma.toml.
+    """
+
+/// Dos `toma` a la vez: el segundo para al primero. Si no se deja oír, es que justo empieza o acaba.
+priv fn alternar(r: Rutas, o: Opciones, parar: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, Http } fails { Falla, std.sys.IoError } {
+    privada(r.estado)?
+    for _ in 0..60 {
+        let candado = std.sys.Fs.try_lock_path(std.path.join(r.estado, "grabando"))?
+        if move candado is .Some(l) {
+            let cfg = cargar_config(r) catch {
+                e => {
+                    std.sys.Fs.Lock.release(move l)
+                    avisar_fallo("No se pudo grabar", e.causa)
+                    fail e
+                }
+            }
+            return grabar(r, cfg, o, move l)?
+        }
+        if !parar { fail Falla { causa: "ya hay una grabación en curso" } }
+        if mandar(r.control, .Parar).is_some() { return 0 }
+        dormir(50)
+    }
+    fail Falla { causa: "hay otra grabación en curso que no contesta" }
+}
+
+priv fn estado(r: Rutas, json: bool) needs { std.sys.Host } {
+    let quedan = pendientes(r.estado).len()
+    let s = Situacion { estado: if quedan > 0 { "subiendo" } else { "libre" }, segundos: 0, enlace: "", pendientes: quedan }
+    if mandar(r.control, .Estado) is .Some(texto) {
+        if (try std.json.decode<Situacion>(texto)) is .Ok(viva) {
+            s = viva.clone()
+            s.pendientes = quedan
+        }
+    }
+    if json { return decir(std.json.encode(s)) }
+    match s.estado {
+        "libre" => decir("Libre.")
+        "subiendo" => decir("Por terminar de subir: ${s.pendientes}.")
+        _ => decir("${s.estado} ${nucleo.reloj(s.segundos * 1000)} ${s.enlace}".trim())
+    }
+}
+
+priv fn lista(mut cuenta: Cuenta, espacio: str) -> Vec<nucleo.Video> needs { std.sys.Process, Http } fails { Falla } {
+    let filtro = if espacio.is_empty() { "" } else { "?espacio=${codificar(espacio)}" }
+    let r = pedir_bien(mut cuenta, "GET", "/api/videos$filtro")?
+    std.json.decode<Vec<nucleo.Video>>(r.cuerpo) catch { std.json.Bad { .. } => fail Falla { causa: "no se entiende la lista del servidor" } }
+}
+
+priv fn pedir_bien(mut cuenta: Cuenta, metodo: str, ruta: str) -> Respuesta needs { std.sys.Process, Http } fails { Falla } {
+    let r = cuenta.pedir(metodo, ruta, [], .Nada, 30) catch { SinRed { causa } => fail Falla { causa: causa.clone() } }
+    if r.estado == 404 { fail Falla { causa: "ese video no existe" } }
+    if r.estado < 200 || r.estado > 299 { fail Falla { causa: causa_de(r) } }
+    r
+}
+
+/// El enlace de un video, o el del último.
+priv fn enlace_de(cfg: Config, mut cuenta: Cuenta, id: str) -> str needs { std.sys.Process, Http } fails { Falla } {
+    if !id.is_empty() { return "${cfg.servidor}/$id" }
+    let ultimo = ""
+    let creado = std.i64.MIN
+    for v in lista(mut cuenta, "")? {
+        if v.creado > creado {
+            creado = v.creado
+            ultimo = v.id.clone()
+        }
+    }
+    if ultimo.is_empty() { fail Falla { causa: "aún no hay ninguna grabación" } }
+    "${cfg.servidor}/$ultimo"
+}
+
+priv fn mostrar(videos: Vec<nucleo.Video>) needs { std.sys.Stdio, std.sys.Clock } {
+    for v in videos {
+        let t = std.time.Timestamp { ns: v.creado * 1_000_000_000 }
+        let d = std.time.local(t) catch { std.sys.IoError { .. } => std.time.utc(t) }
+        let estado = if v.estado == "listo" { "" } else { " (${v.estado})" }
+        decir("${v.id}  ${std.time.format_civil(d, "%Y-%m-%d %H:%M")}  ${nucleo.reloj(v.duracion_ms)}  ${v.espacio}  ${v.titulo}$estado")
+    }
+}
+
+priv fn subir_archivo(r: Rutas, cfg: Config, mut cuenta: Cuenta, archivo: str, espacio: str) -> u8 needs { std.sys.Host, Http } fails { Falla, std.sys.IoError } {
+    let ruta = std.sys.Fs.resolve(archivo)?
+    let tam = largo(ruta)
+    if tam > nucleo.VIDEO_MAX { fail Falla { causa: "pasa de 4 GB" } }
+    if tam < 12 || !es_mp4(ruta)? { fail Falla { causa: "«$archivo» no es un MP4" } }
+    let nombre = std.path.file_name(ruta) ?? "video"
+    let titulo = if nombre.len() > 4 && std.text.ascii_lower_str(nombre).ends_with(".mp4") { nombre[0..nombre.len() - 4].clone() } else { nombre.clone() }
+    let dir = crear_carpeta(r.estado, "${fecha_ahora()}-archivo-${std.sys.Process.pid()}", Ficha {
+        archivo: ruta, titulo: titulo, espacio: if espacio.is_empty() { cfg.espacio.clone() } else { espacio.clone() }, fase: .Grabada, enlace_dado: false,
+    })?
+    match completar(dir, cfg, mut cuenta, 5, false)? {
+        .Completa(enlace) => {
+            if enlace.is_empty() { fail Falla { causa: "el servidor borró el video antes de terminar" } }
+            decir(enlace)
+            let _ = copiar(enlace)
+            0
+        }
+        .Ajena => 0
+        .Pendiente(causa) => fail Falla { causa: "$causa. Se subirá sola en cuanto se pueda" }
+    }
+}
+
+priv fn es_mp4(ruta: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(ruta, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.read_exact_at(fd, 4, 4)?.view_of() == b"ftyp"[..]
+}
+
+priv fn ejecutar(orden: Orden) -> u8 needs { std.sys.Host, std.tasks.Tasks, Http } fails { Falla, std.sys.IoError } {
+    let r = Rutas.del_entorno()
+    match orden {
+        .Ayuda => {
+            decir(AYUDA)
+            return 0
+        }
+        .Alternar => return alternar(r, Opciones {}, true)?
+        .Grabar(o) => return alternar(r, o, false)?
+        .Mandar(p) => {
+            if mandar(r.control, p).is_none() { fail Falla { causa: "no hay ninguna grabación en curso" } }
+            return 0
+        }
+        .Estado(json) => {
+            estado(r, json)
+            return 0
+        }
+        _ => {}
+    }
+    let cfg = cargar_config(r)?
+    let cuenta = Cuenta.nueva(cfg)
+    match orden {
+        .Lista(espacio) => mostrar(lista(mut cuenta, espacio)?)
+        .Abrir(id) => { if !abrir(enlace_de(cfg, mut cuenta, id)?) { fail Falla { causa: "no se pudo abrir el navegador" } } }
+        .Copiar(id) => {
+            let enlace = enlace_de(cfg, mut cuenta, id)?
+            decir(enlace)
+            if !copiar(enlace) { fail Falla { causa: "no se pudo copiar" } }
+        }
+        .Borrar(id) => {
+            let _ = pedir_bien(mut cuenta, "DELETE", "/api/videos/$id")?
+            decir("Borrado del servidor. El original sigue en ${r.videos}.")
+        }
+        .Subir { archivo, espacio } => return subir_archivo(r, cfg, mut cuenta, archivo, espacio)?
+        .Sincronizar => return sincronizar(r, cfg)?
+        _ => {}
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Http.Curl } {
+        try { ejecutar(interpretar(std.os.args())?)? } catch {
+            Uso { causa } => {
+                std.sys.Stdio.eprintln("$causa. Mira toma --help.")
+                2
+            }
+            Falla { causa } => {
+                std.sys.Stdio.eprintln(causa)
+                1
+            }
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("$path: ${std.sys.IoKind.message(kind)}")
+                1
+            }
+        }
+    }
+}

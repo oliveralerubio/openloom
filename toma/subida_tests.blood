@@ -1,0 +1,133 @@
+namespace toma
+
+const ID: str = "0123456789abcdefghijAB"
+
+/// Un servidor de mentira con las reglas del spec 02.
+priv struct Falso { creado: bool, datos: Vec<u8>, cerrado: bool, creaciones: u64 }
+
+pub fn Falso.atender(mut f: Falso, paso: Paso, archivo: Vec<u8>) -> Respuesta {
+    if !(paso is .Crear) && !f.creado { return Respuesta { estado: 404 } }
+    match paso {
+        .Crear => {
+            f.creado = true
+            f.creaciones += 1
+            Respuesta { estado: 201, cuerpo: "{\"id\":\"$ID\",\"enlace\":\"https://x/$ID\"}" }
+        }
+        .Preguntar => Respuesta { estado: 204, posicion: .Some(f.datos.len()) }
+        .Mandar { desde, largo } => {
+            if desde != f.datos.len() { return Respuesta { estado: 409, posicion: .Some(f.datos.len()) } }
+            for i in desde..desde + largo { f.datos.push(archivo[i]) }
+            Respuesta { estado: 204, posicion: .Some(f.datos.len()) }
+        }
+        .Cerrar(bytes) => {
+            if bytes != f.datos.len() { return Respuesta { estado: 409, posicion: .Some(f.datos.len()) } }
+            f.cerrado = true
+            Respuesta { estado: 202 }
+        }
+        .Borrar => {
+            f.creado = false
+            Respuesta { estado: 204 }
+        }
+        _ => Respuesta { estado: 500 }
+    }
+}
+
+priv fn servidor() -> Falso { Falso { creado: false, datos: [], cerrado: false, creaciones: 0 } }
+
+test "con pérdidas, repeticiones y reinicios llega el archivo exacto" (seed: u64, mut t: std.Tape) {
+    let f = servidor()
+    let s = Subida.nueva()
+    let posicion: Option<u64> = .None
+    let archivo: Vec<u8> = []
+    let final: u64 = 20 + t.pick(200)
+    let pasos: u64 = 0
+    loop {
+        pasos += 1
+        assert pasos < 5_000
+        let quedan = final - archivo.len()
+        if quedan > 0 {
+            for _ in 0..std.num.min(quedan, t.pick(12)) { archivo.push((archivo.len() * 7 % 251).to_u8()) }
+        }
+        let fase: Fase = if archivo.len() < final { .Grabando } else { .Grabada }
+        let paso = siguiente(fase, s, posicion, archivo.len(), 16)
+        if paso is .Fin { break }
+        if paso is .Esperar { continue }
+        // Los fallos se acaban: sin eso nada podría terminar.
+        let azar = if pasos < 300 { t.pick(10) } else { 9 }
+        match azar {
+            // La petición se pierde.
+            0 => posicion = .None
+            // Llega pero se pierde la respuesta. Crear no: dejaría un video vacío, que el servidor cierra solo.
+            1 if !(paso is .Crear) => {
+                let _ = f.atender(paso, archivo)
+                posicion = .None
+            }
+            // Llega dos veces y se oye la segunda.
+            2 if !(paso is .Crear) => {
+                let _ = f.atender(paso, archivo)
+                let r = f.atender(paso, archivo)
+                let _ = recibir(paso, r, mut s, mut posicion)
+            }
+            // El proceso muere y vuelve con lo que había en disco.
+            3 => {
+                s = std.json.decode<Subida>(std.json.encode(s))?
+                posicion = .None
+            }
+            // El servidor falla.
+            4 => assert !recibir(paso, Respuesta { estado: 502 }, mut s, mut posicion).is_empty()
+            _ => {
+                let r = f.atender(paso, archivo)
+                let _ = recibir(paso, r, mut s, mut posicion)
+            }
+        }
+    }
+    assert f.cerrado
+    assert f.datos == archivo
+    assert archivo.len() == final
+    assert f.creaciones == 1
+}
+
+test "un 409 manda: se sigue por donde diga el servidor" {
+    let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
+    let posicion: Option<u64> = .Some(10)
+    assert recibir(.Mandar { desde: 10, largo: 5 }, Respuesta { estado: 409, posicion: .Some(4) }, mut s, mut posicion) == ""
+    let paso = siguiente(.Grabada, s, posicion, 15, 100)
+    assert paso is .Mandar { desde: 4, largo: 11 }
+}
+
+test "un servidor que no avanza cuenta como fallo" {
+    let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
+    let posicion: Option<u64> = .Some(10)
+    assert recibir(.Mandar { desde: 10, largo: 5 }, Respuesta { estado: 409, posicion: .Some(10) }, mut s, mut posicion) != ""
+}
+
+test "lo que ya no está en el servidor no se vuelve a crear" {
+    let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
+    let posicion: Option<u64> = .None
+    assert recibir(.Preguntar, Respuesta { estado: 404 }, mut s, mut posicion) == ""
+    assert siguiente(.Grabada, s, posicion, 15, 100) is .Fin
+}
+
+test "descartar y apartar borran del servidor una vez, y nada si no llegó a crearse" {
+    let s = Subida { id: ID, enlace: "", cerrada: true, perdida: false, intentos_texto: 0 }
+    let posicion: Option<u64> = .None
+    for fase in [Fase.Apartada, Fase.Descartada] {
+        assert siguiente(fase, s, posicion, 15, 100) is .Borrar
+        assert siguiente(fase, Subida.nueva(), posicion, 15, 100) is .Fin
+    }
+    assert recibir(.Borrar, Respuesta { estado: 404 }, mut s, mut posicion) == ""
+    assert siguiente(.Descartada, s, posicion, 15, 100) is .Fin
+}
+
+test "si el servidor tiene más que el disco se cierra con lo suyo" {
+    let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
+    assert siguiente(.Grabada, s, .Some(20), 15, 100) is .Cerrar(20)
+}
+
+test "la causa que da el servidor se enseña tal cual" {
+    let s = Subida.nueva()
+    let posicion: Option<u64> = .None
+    assert recibir(.Crear, Respuesta { estado: 507, cuerpo: "{\"error\":\"No cabe\"}" }, mut s, mut posicion) == "No cabe"
+    assert recibir(.Crear, Respuesta { estado: 401 }, mut s, mut posicion) == "el servidor no acepta la clave"
+    assert s.id.is_empty()
+}

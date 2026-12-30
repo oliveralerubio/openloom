@@ -1,0 +1,73 @@
+/// `gpu-screen-recorder` como proceso.
+namespace toma
+
+pub struct Grabadora { hijo: std.sys.IoChild, zocalo: str, registro: str }
+
+/// Con esto el MP4 solo crece por el final y cada segundo llega entero al disco.
+const FORMATO: str = "movflags=frag_keyframe+empty_moov+default_base_moof+delay_moov;flush_packets=1"
+
+priv fn argumentos_grabadora(f: Fuente, encoger: bool, audio: Audio, archivo: str, zocalo: str) -> Vec<str> {
+    // Si toma muere, el núcleo le manda INT a la grabadora: cierra bien el archivo y no sigue grabando sola.
+    let a: Vec<str> = ["setpriv", "--pdeathsig", "INT", "gpu-screen-recorder", "-w"]
+    a.push(match f {
+        .Pedazo(z) => z.texto()
+        .Pantalla { nombre, .. } => nombre.clone()
+        .Camara(ruta) => ruta.clone()
+    })
+    if encoger { for x in ["-s", "1920x1080"] { a.push(x.clone()) } }
+    for x in ["-f", "30", "-fm", "cfr", "-k", "h264", "-q", "high", "-keyint", "1", "-v", "no"] { a.push(x.clone()) }
+    for x in ["-exclude-metadata", "yes", "-ffmpeg-opts", FORMATO, "-ipc", zocalo.clone()] { a.push(x.clone()) }
+    let fuentes = match audio {
+        .Micro => "default_input"
+        .Pc => "default_output"
+        .Ambos => "default_output|default_input"
+        .Nada => ""
+    }
+    if !fuentes.is_empty() { for x in ["-ac", "aac", "-a", fuentes] { a.push(x.clone()) } }
+    a.push("-o")
+    a.push(archivo.clone())
+    a
+}
+
+priv fn abrir_grabadora(f: Fuente, encoger: bool, audio: Audio, archivo: str, dir: str) -> Grabadora needs { std.sys.Process } fails { std.sys.IoError } {
+    let zocalo = std.path.join(dir, "grabadora.sock")
+    let registro = std.path.join(dir, "grabadora.log")
+    let args = argumentos_grabadora(f, encoger, audio, archivo, zocalo)
+    let orden = std.sys.command(args[0])
+    for i in 1..args.len() { std.sys.arg(mut orden, args[i]) }
+    let opciones = std.sys.SpawnOptions.piped()
+    opciones.stdin = .Null
+    opciones.stdout = .Null
+    opciones.stderr = .File { path: registro.clone() }
+    Grabadora { hijo: std.sys.spawn_io(orden, opciones)?, zocalo: zocalo, registro: registro }
+}
+
+pub fn Grabadora.sigue(mut g: Grabadora) -> bool { (std.sys.IoChild.try_wait(mut g.hijo) ?? .Some(.Unknown)).is_none() }
+
+/// `true` si la grabadora lo aceptó.
+pub fn Grabadora.pausar(g: Grabadora, si: bool) -> bool needs { std.sys.Unix, std.sys.Net } {
+    let .Ok(fd) = try std.sys.Unix.connect(g.zocalo) else { return false }
+    defer std.sys.Net.close_quiet(move fd)
+    try {
+        std.sys.Net.send(fd, "{\"id\":1,\"name\":\"set-paused\",\"data\":$si}\n")?
+        let b = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(fd, mut b, 1024)?
+        std.text.from_utf8_lossy(b).contains("\"ok\"")
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Le pide que guarde y espera a que el archivo esté cerrado.
+priv fn cerrar_grabadora(move g: Grabadora) needs { std.sys.Process } {
+    if g.sigue() {
+        std.sys.Process.kill(std.sys.IoChild.pid(g.hijo).to_u64(), std.os.SIGINT) ?? ()
+        let _ = std.sys.IoChild.wait_within(mut g.hijo, 15_000_000_000) ?? .None
+    }
+    std.sys.IoChild.abort(move g.hijo)
+}
+
+/// La última queja de la grabadora, para enseñarla.
+priv fn queja(registro: str) -> str needs { std.sys.Fs } {
+    let ultima = "la grabadora no dijo por qué"
+    for l in (std.sys.Fs.read_text(registro) ?? "").lines() { if l.starts_with("gsr error: ") { ultima = l[11..].clone() } }
+    ultima
+}

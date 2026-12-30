@@ -1,0 +1,113 @@
+/// HTTP con `curl` como proceso. La petición entera, con la clave, va por su entrada estándar.
+namespace toma
+
+pub enum Cuerpo { Nada, Json { texto: str }, Archivo { ruta: str } }
+
+/// Una petición. Sin `clave` no lleva autorización.
+pub struct Peticion {
+    pub metodo: str
+    pub url: str
+    pub clave: str = ""
+    pub cabeceras: Vec<str> = []
+    pub cuerpo: Cuerpo = .Nada
+    pub limite_s: u64 = 30
+}
+
+/// No hubo respuesta entera. La causa nunca lleva la clave.
+@derive(Show)
+pub struct SinRed { pub causa: str }
+
+pub shareable service Http {
+    fn enviar(p: Peticion) -> Respuesta fails { SinRed };
+}
+
+const RESPUESTA_MAX: u64 = 8_000_000
+
+/// Entre comillas para la configuración de curl.
+priv fn citar(s: str) -> str {
+    let q = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    "\"$q\""
+}
+
+/// `http://` solo vale para este equipo. Mira el servidor exacto: `127.0.0.1.otro.com` no lo es.
+priv fn es_local(url: str) -> bool {
+    if !url.starts_with("http://") { return false }
+    let fin: u64 = 7
+    while fin < url.len() && url.byte(fin) != '/' && url.byte(fin) != '?' && url.byte(fin) != '#' { fin += 1 }
+    let servidor = url[7..fin].clone()
+    !servidor.contains("@") && servidor.split(":")[0] == "127.0.0.1"
+}
+
+priv fn configuracion(p: Peticion) -> str {
+    let c = "silent\ngloboff\nconnect-timeout = 15\nspeed-limit = 1000\nspeed-time = 30\n"
+    c.push("url = ${citar(p.url)}\nrequest = ${citar(p.metodo)}\n")
+    c.push(if es_local(p.url) { "proto = \"=http\"\nnoproxy = \"*\"\n" } else { "proto = \"=https\"\n" })
+    c.push("max-time = ${p.limite_s}\nmax-filesize = $RESPUESTA_MAX\n")
+    c.push("write-out = \"\\n%{http_code} %header{toma-posicion}\"\nheader = \"Expect:\"\n")
+    if !p.clave.is_empty() { c.push("header = ${citar("Authorization: Bearer ${p.clave}")}\n") }
+    for h in p.cabeceras { c.push("header = ${citar(h)}\n") }
+    match p.cuerpo {
+        .Nada => {}
+        .Json(texto) => c.push("header = \"Content-Type: application/json\"\ndata-raw = ${citar(texto)}\n")
+        .Archivo(ruta) => c.push("header = \"Content-Type: application/octet-stream\"\nupload-file = ${citar(ruta)}\n")
+    }
+    c
+}
+
+priv fn causa_de_curl(codigo: u8) -> str {
+    match codigo {
+        5 | 6 => "no se encuentra el servidor"
+        7 => "no se pudo conectar con el servidor"
+        28 => "el servidor tardó demasiado"
+        35 | 60 => "la conexión segura falló"
+        18 | 52 | 55 | 56 | 92 => "la conexión se cortó"
+        _ => "curl salió con el código $codigo"
+    }
+}
+
+pub layer Http.Curl: Http needs { std.sys.Process } {
+    fn enviar(p: Peticion) -> Respuesta fails { SinRed } {
+        if !p.url.starts_with("https://") && !es_local(p.url) { fail SinRed { causa: "la dirección del servidor debe empezar por https://" } }
+        let orden = std.sys.command("curl")
+        for a in ["-q", "--config", "-"] { std.sys.arg(mut orden, a) }
+        std.sys.timeout(mut orden, (p.limite_s + 10) * 1_000_000_000)
+        let opciones = std.sys.SpawnOptions.piped()
+        opciones.stderr = .Null
+        let hijo = try { std.sys.spawn_io(orden, opciones)? } catch { _ => fail SinRed { causa: "no se pudo ejecutar curl" } }
+        let salida = std.bytes.Bytes.new()
+        if (try hablar(mut hijo, configuracion(p), mut salida)) is .Err(_) {
+            std.sys.IoChild.abort(move hijo)
+            fail SinRed { causa: "la conexión se cortó" }
+        }
+        let fin = try { std.sys.IoChild.close_exit(move hijo)? } catch { _ => fail SinRed { causa: "curl no terminó bien" } }
+        match fin {
+            .Code(codigo) => if codigo != 0 { fail SinRed { causa: causa_de_curl(codigo) } }
+            _ => fail SinRed { causa: "curl se interrumpió" }
+        }
+        separar(std.text.from_utf8_lossy(salida))?
+    }
+}
+
+priv fn hablar(mut hijo: std.sys.IoChild, entrada: str, mut salida: std.bytes.Bytes) needs { std.sys.Process } fails { std.sys.IoError } {
+    // Si curl terminó antes de leerlo todo, su código de salida dirá por qué.
+    if (try std.sys.IoChild.write_all(mut hijo, entrada)) is .Err(e) && e.kind != .BrokenPipe { fail e.clone() }
+    std.sys.IoChild.close_stdin(mut hijo)
+    while std.sys.IoChild.read_stdout_some(mut hijo, mut salida)? > 0 {}
+}
+
+/// Separa el cuerpo de la última línea, que escribe `write-out`.
+priv fn separar(texto: str) -> Respuesta fails { SinRed } {
+    let corte = try { texto.rfind("\n")? } catch { NotFound { .. } => fail SinRed { causa: "curl no dio respuesta" } }
+    let partes = texto[corte + 1..].clone().split(" ")
+    let estado = std.num.parse_u64(partes[0]) ?? 0
+    if estado == 0 { fail SinRed { causa: "curl no dio respuesta" } }
+    let posicion = if partes.len() > 1 { (try std.num.parse_u64(partes[1].trim())).ok() } else { Option<u64>.None }
+    Respuesta { estado: estado, posicion: posicion, cuerpo: texto[0..corte].clone() }
+}
+
+/// Para poner `s` como valor dentro de una URL.
+priv fn codificar(s: str) -> str {
+    let salida = ""
+    std.enc.push_percent(mut salida, s, .Component)
+    salida
+}

@@ -1,0 +1,322 @@
+/// La grabación en curso: elegir, contar, grabar y obedecer. La subida va en otro hilo.
+namespace toma
+
+pub enum Remate {
+    Guardada { dir: str }
+    /// Guardada, pero hay que salir ya.
+    Interrumpida
+    Descartada
+    /// Se quitó antes de empezar.
+    Nada
+    Fallo { causa: str }
+}
+
+/// Cómo acaba una toma: otra vez desde cero, o del todo.
+pub enum Vuelta { Otra, Acaba { r: Remate } }
+
+pub struct Plan { fuente: Fuente, encoger: bool, audio: Audio, espacio: str, camara: str }
+
+const CUENTA_ATRAS: u64 = 3
+
+/// Lo que pidió un atajo o una señal, si pidió algo.
+priv fn pedido_de_fuera(s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd) -> Option<Pedido>
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net } {
+    match std.sys.Signals.try_recv(senales) ?? .None {
+        // Ctrl+C para como el atajo; con las otras no hay tiempo de subir nada.
+        .Some(.Int) => .Some(.Parar)
+        .Some(_) => .Some(.Terminar)
+        .None => atender_control(oyente, s)
+    }
+}
+
+/// Lo que pase ahora, también en la burbuja. Espera un momento si no pasa nada. Con la lista vacía
+/// se graba sin burbuja, y si se cierra se sigue sin ella.
+priv fn atender(s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, mut burbuja: Vec<Burbuja>) -> Suceso
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    if pedido_de_fuera(s, senales, oyente) is .Some(p) { return .Pide { p: p } }
+    if burbuja.is_empty() {
+        dormir(100)
+        return .Nada
+    }
+    let suceso = burbuja[0].oir(100)
+    if suceso is .Cerrada { if (try burbuja.pop()) is .Ok(b) { cerrar_burbuja(move b) } }
+    suceso
+}
+
+/// Lanza el selector y espera. `None` si se cancela, desde él o con otro `toma`.
+priv fn elegir(o: Opciones, monitores: Vec<Monitor>, s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd) -> Option<Fuente>
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process } fails { Falla } {
+    let modo = match o.sitio {
+        .Region => "region"
+        .Ventana => "windows"
+        .Pantalla => "fullscreen"
+        _ => "smart"
+    }
+    let orden = std.sys.command("omarchy-capture-region")
+    for a in [modo, "--match-monitor"] { std.sys.arg(mut orden, a) }
+    let opciones = std.sys.SpawnOptions.piped()
+    opciones.stdin = .Null
+    opciones.stderr = .Null
+    let hijo = try { std.sys.spawn_io(orden, opciones)? } catch { _ => fail Falla { causa: "no está omarchy-capture-region" } }
+    loop {
+        if (std.sys.IoChild.try_wait(mut hijo) ?? .Some(.Unknown)).is_some() { break }
+        if pedido_de_fuera(s, senales, oyente) is .Some(p) && p != .Pausa && p != .Dibujar {
+            std.sys.IoChild.abort(move hijo)
+            return .None
+        }
+        dormir(50)
+    }
+    let salida = std.bytes.Bytes.new()
+    while (std.sys.IoChild.read_stdout_some(mut hijo, mut salida) ?? 0) > 0 {}
+    std.sys.IoChild.abort(move hijo)
+    let elegido = std.text.from_utf8_lossy(salida).trim()
+    if elegido.is_empty() { return .None }
+    if elegido.starts_with("monitor:") {
+        let nombre = elegido[8..].clone()
+        for m in monitores { if m.name == nombre { return .Some(.Pantalla { nombre: nombre.clone(), z: m.zona() }) } }
+        fail Falla { causa: "no se encuentra la pantalla $nombre" }
+    }
+    let .Some(z) = leer_zona(elegido) else { fail Falla { causa: "no se entiende la zona «$elegido»" } }
+    if z.ancho < 160 || z.alto < 90 { fail Falla { causa: "el pedazo es muy pequeño: mínimo 160×90" } }
+    .Some(.Pedazo { z: z })
+}
+
+/// La cámara que toca, o vacío si no hay ninguna.
+priv fn buscar_camara(cfg: Config) -> str needs { std.sys.Process } {
+    if !cfg.camara.is_empty() { return cfg.camara.clone() }
+    let lista = correr(["omarchy-capture-webcam-list"], 10) ?? ""
+    lista.trim().split(" ")[0].trim()
+}
+
+/// Abre la burbuja y espera a que se vea. Sin ella también se graba.
+priv fn preparar_burbuja(p: Plan, s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, mut burbuja: Vec<Burbuja>) -> Option<Remate>
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let abierta = match p.fuente {
+        .Pedazo(z) => abrir_burbuja(z, p.camara, true)
+        .Pantalla { z, .. } => abrir_burbuja(z, p.camara, false)
+        .Camara(_) => Option<Burbuja>.None
+    }
+    if move abierta is .Some(b) { burbuja.push(b) }
+    let limite = std.sys.Clock.now() + 10_000_000_000
+    while !burbuja.is_empty() {
+        match atender(s, senales, oyente, mut burbuja) {
+            .Lista => return .None
+            .Error(texto) => {
+                avisar_breve("Se graba sin cámara", texto)
+                return .None
+            }
+            .Pide(que) if que != .Pausa && que != .Dibujar => return .Some(.Nada)
+            _ => {}
+        }
+        if std.sys.Clock.now() > limite {
+            avisar_breve("Se graba sin cámara", "La cámara no contestó a tiempo.")
+            if (try burbuja.pop()) is .Ok(b) { cerrar_burbuja(move b) }
+        }
+    }
+    .None
+}
+
+/// 3, 2, 1. Un pedido mientras tanto la corta.
+priv fn contar(s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, mut burbuja: Vec<Burbuja>) -> Option<Pedido>
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let margen: u64 = if burbuja.is_empty() { 0 } else { 2_000 }
+    if burbuja.is_empty() {
+        avisar_breve("La grabación empieza en $CUENTA_ATRAS segundos", "")
+    } else { burbuja[0].ordenar("{\"orden\":\"contar\",\"segundos\":$CUENTA_ATRAS}") }
+    let limite = std.sys.Clock.now() + (CUENTA_ATRAS * 1_000 + margen) * 1_000_000
+    while std.sys.Clock.now() < limite {
+        match atender(s, senales, oyente, mut burbuja) {
+            .Contada => return .None
+            .Pide(p) if p != .Pausa && p != .Dibujar => return .Some(p)
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Una toma de principio a fin. Al volver la grabadora está cerrada y las notificaciones como estaban.
+priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, mut burbuja: Vec<Burbuja>) -> Vuelta
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Falla, std.sys.IoError } {
+    let f = leer_ficha(dir)?
+    s.estado = "contando"
+    s.segundos = 0
+    if contar(s, senales, oyente, mut burbuja) is .Some(pedido) {
+        f.fase = .Descartada
+        guardar_ficha(dir, f)?
+        return if pedido is .Reiniciar { .Otra } else { .Acaba { r: .Nada } }
+    }
+    defer devolver_silencio(r.estado)
+    silenciar(r.estado)
+    let g = abrir_grabadora(p.fuente, p.encoger, p.audio, f.archivo, dir)?
+    s.estado = "grabando"
+    let pausada = false
+    let dibujando = false
+    let grabado: u64 = 0
+    let antes = std.sys.Clock.now()
+    let fin = loop {
+        let suceso = atender(s, senales, oyente, mut burbuja)
+        let ahora = std.sys.Clock.now()
+        if !pausada { grabado += ahora - antes }
+        antes = ahora
+        s.segundos = grabado / 1_000_000_000
+        if s.enlace.is_empty() { s.enlace = (leer_subida(dir) ?? Subida.nueva()).enlace.clone() }
+        if suceso is .Pide(que) {
+            match que {
+                .Pausa => {
+                    if g.pausar(!pausada) {
+                        pausada = !pausada
+                        s.estado = if pausada { "pausada" } else { "grabando" }
+                        if !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"pausada\",\"si\":$pausada}") }
+                    }
+                }
+                .Dibujar => {
+                    dibujando = !dibujando
+                    if !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"dibujar\",\"si\":$dibujando}") }
+                }
+                _ => break que
+            }
+        }
+        if !g.sigue() || largo(f.archivo) + 4 * nucleo.TRAMO_MAX >= nucleo.VIDEO_MAX { break .Parar }
+    }
+    let registro = g.registro.clone()
+    cerrar_grabadora(move g)
+    if largo(f.archivo) == 0 {
+        f.fase = .Descartada
+        guardar_ficha(dir, f)?
+        return .Acaba { r: .Fallo { causa: queja(registro) } }
+    }
+    f.fase = match fin {
+        .Descartar => .Descartada
+        .Reiniciar => .Apartada
+        _ => .Grabada
+    }
+    f.enlace_dado = !s.enlace.is_empty() && fin is .Parar
+    guardar_ficha(dir, f)?
+    match fin {
+        .Reiniciar => .Otra
+        .Descartar => {
+            quitar(f.archivo)?
+            .Acaba { r: .Descartada }
+        }
+        .Terminar => .Acaba { r: .Interrumpida }
+        _ => .Acaba { r: .Guardada { dir: dir.clone() } }
+    }
+}
+
+/// Todo lo que pasa con el cerrojo puesto. Cada carpeta que crea va a `cola` para que se suba.
+priv fn dirigir(r: Rutas, cfg: Config, o: Opciones, senales: std.sys.SignalWatcher, cola: std.sync.Channel<str>, move candado: std.sys.Fs.Lock) -> Remate
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Falla, std.sys.IoError } {
+    defer std.sys.Fs.Lock.release(move candado)
+    devolver_silencio(r.estado)
+    let oyente = escuchar_control(r.control)?
+    defer {
+        std.sys.Net.close_quiet(move oyente)
+        quitar(r.control) ?? ()
+    }
+    let s = Situacion { estado: "eligiendo", segundos: 0, enlace: "", pendientes: 0 }
+    let camara = if o.con_camara { buscar_camara(cfg) } else { "" }
+    let monitores = leer_monitores(correr(["hyprctl", "monitors", "-j"], 5) ?? "")
+    let fuente = if o.sitio is .SoloCamara {
+        if camara.is_empty() { fail Falla { causa: "no hay ninguna cámara" } }
+        Fuente.Camara { ruta: camara.clone() }
+    } else {
+        let .Some(f) = elegir(o, monitores, s, senales, oyente)? else { return .Nada }
+        f
+    }
+    let encoger = match fuente {
+        .Pedazo(z) => pasa_de_1080(z, monitores)
+        .Pantalla { z, .. } => pasa_de_1080(z, monitores)
+        .Camara(_) => true
+    }
+    let p = Plan { fuente: fuente, encoger: encoger, audio: o.audio ?? cfg.audio, espacio: if o.espacio.is_empty() { cfg.espacio.clone() } else { o.espacio.clone() }, camara: camara }
+    std.sys.Fs.make_dir_all(r.videos)?
+    let burbuja: Vec<Burbuja> = []
+    defer soltar(move burbuja)
+    vueltas(r, p, mut s, senales, oyente, mut burbuja, cola)?
+}
+
+priv fn vueltas(r: Rutas, p: Plan, mut s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, mut burbuja: Vec<Burbuja>, cola: std.sync.Channel<str>) -> Remate
+    needs { std.sys.Signals, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Falla, std.sys.IoError } {
+    s.estado = "contando"
+    if preparar_burbuja(p, s, senales, oyente, mut burbuja) is .Some(remate) { return remate }
+    loop {
+        s.enlace = ""
+        let fecha = fecha_ahora()
+        let dir = crear_carpeta(r.estado, fecha, Ficha {
+            archivo: std.path.join(r.videos, "$fecha.mp4"), titulo: titulo_de(fecha), espacio: p.espacio.clone(), fase: .Grabando, enlace_dado: false,
+        })?
+        let _ = cola.send(dir.clone())
+        if una_toma(r, p, dir, mut s, senales, oyente, mut burbuja)? is .Acaba(remate) { return remate.clone() }
+        // Dos carpetas no pueden llamarse igual.
+        dormir(1_000)
+    }
+}
+
+/// «Grabación del 2026-12-30 a las 14:19».
+priv fn titulo_de(fecha: str) -> str { "Grabación del ${fecha[0..10]} a las ${fecha[11..13]}:${fecha[14..16]}" }
+
+/// Sube las carpetas según llegan, hasta que no vengan más.
+priv fn subir_cola(cola: std.sync.Channel<str>, cfg: Config, partida: Cuenta) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, Http } {
+    let cuenta = partida.clone()
+    loop {
+        let dir = cola.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let causa = try {
+            match completar(dir, cfg, mut cuenta, 20, true)? {
+                .Pendiente(causa) => causa.clone()
+                _ => ""
+            }
+        } catch {
+            Falla { causa } => causa.clone()
+            std.sys.IoError { path, kind } => "$path: ${std.sys.IoKind.message(kind)}"
+        }
+        if !causa.is_empty() { std.sys.Stdio.eprintln("${std.path.file_name(dir) ?? dir}: $causa") }
+    }
+}
+
+/// Graba, y se queda hasta que esté subido y con su texto. `candado` es el de «ya hay uno grabando».
+priv fn grabar(r: Rutas, cfg: Config, o: Opciones, move candado: std.sys.Fs.Lock) -> u8
+    needs { std.sys.Host, std.tasks.Tasks, Http } fails { std.sys.IoError } {
+    // Antes de abrir el otro hilo, para que herede las señales tapadas y lleguen todas aquí.
+    let senales = std.sys.Signals.open([.Int, .Term, .Hup]) catch {
+        e => {
+            std.sys.Fs.Lock.release(move candado)
+            fail e
+        }
+    }
+    let cola: std.sync.Channel<str> = std.sync.Channel.new(0)
+    let cuenta = Cuenta.nueva(cfg)
+    let remate = scope {
+        let t = fork { subir_cola(cola, cfg, cuenta) }
+        let remate = try {
+            dirigir(r, cfg, o, senales, cola, move candado)?
+        } catch {
+            Falla { causa } => .Fallo { causa: causa.clone() }
+            std.sys.IoError { path, kind } => .Fallo { causa: "$path: ${std.sys.IoKind.message(kind)}" }
+        }
+        std.sync.Channel.close(cola)
+        despedir(remate)
+        std.tasks.Task.join_ok(move t)
+        remate
+    }
+    std.sync.Channel.release(move cola)
+    std.sys.Signals.close(move senales) ?? ()
+    if remate is .Fallo(_) { 1 } else { 0 }
+}
+
+/// Lo primero al parar: el enlace en el portapapeles y un aviso.
+priv fn despedir(remate: Remate) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    match remate {
+        .Guardada(dir) => {
+            let s = leer_subida(dir) ?? Subida.nueva()
+            let dado = (leer_ficha(dir) catch { Falla { .. } => return }).enlace_dado
+            if !dado { return avisar("Grabación guardada", "Aún no hay enlace: se sube sola y te aviso.") }
+            decir(s.enlace)
+            if copiar(s.enlace) { avisar_enlace("Enlace copiado", "Ya puedes compartir tu grabación.", s.enlace) } else { avisar_enlace("Tu grabación tiene enlace", s.enlace, s.enlace) }
+        }
+        // El hilo que sube no puede retrasar un apagado: lo que falte lo hace el timer.
+        .Interrumpida => std.sys.Process.exit(143)
+        .Descartada => avisar("Grabación descartada", "No queda nada, ni aquí ni en línea.")
+        .Fallo(causa) => avisar_fallo("No se pudo grabar", causa)
+        .Nada => {}
+    }
+}

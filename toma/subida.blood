@@ -1,0 +1,80 @@
+/// La subida como máquina de estados: qué toca ahora y qué cambia cada respuesta. Sin red ni disco.
+namespace toma
+
+@derive(Copy)
+pub enum Paso {
+    Crear
+    Preguntar
+    Mandar { desde: u64, largo: u64 }
+    Cerrar { bytes: u64 }
+    Borrar
+    /// Todavía se graba y no hay nada nuevo.
+    Esperar
+    Fin
+}
+
+pub struct Respuesta {
+    pub estado: u64
+    /// De la cabecera `Toma-Posicion`.
+    pub posicion: Option<u64> = .None
+    pub cuerpo: str = ""
+}
+
+/// Lo siguiente que hay que pedir. `posicion` es la última que dijo el servidor en esta ejecución:
+/// sin ella se le pregunta antes de mandar nada. `tam` es lo que mide hoy el archivo.
+pub fn siguiente(fase: Fase, s: Subida, posicion: Option<u64>, tam: u64, tramo: u64) -> Paso {
+    if s.perdida { return .Fin }
+    if fase is .Apartada | .Descartada { return if s.id.is_empty() { .Fin } else { .Borrar } }
+    if s.id.is_empty() { return .Crear }
+    if s.cerrada { return .Fin }
+    let .Some(en) = posicion else { return .Preguntar }
+    if en < tam { return .Mandar { desde: en, largo: std.num.min(tam - en, tramo) } }
+    if fase is .Grabando { return .Esperar }
+    // Tras un apagón el servidor puede tener más que el disco: se cierra con lo suyo.
+    .Cerrar { bytes: en }
+}
+
+/// Apunta lo que contestó el servidor. Vacío si sirvió; si no, la causa, y hay que esperar un poco.
+pub fn recibir(paso: Paso, r: Respuesta, mut s: Subida, mut posicion: Option<u64>) -> str {
+    let bien = r.estado >= 200 && r.estado < 300
+    if r.estado == 404 && !(paso is .Crear) {
+        if paso is .Borrar { s.id = "" } else { s.perdida = true }
+        return ""
+    }
+    match paso {
+        .Crear if bien => {
+            let .Ok(c) = try std.json.decode<nucleo.Creado>(r.cuerpo) else { return "el servidor no dio un enlace" }
+            if !nucleo.es_id(c.id) { return "el servidor no dio un enlace" }
+            s.id = c.id.clone()
+            s.enlace = c.enlace.clone()
+            posicion = .Some(0)
+            ""
+        }
+        .Preguntar if bien => {
+            posicion = r.posicion
+            if r.posicion.is_some() { "" } else { "el servidor no dijo por dónde va" }
+        }
+        .Mandar { desde, .. } if bien || r.estado == 409 => {
+            posicion = r.posicion
+            if r.posicion is .Some(en) && en != desde { "" } else { "el servidor no avanzó" }
+        }
+        .Cerrar(_) if bien => {
+            s.cerrada = true
+            ""
+        }
+        .Borrar if bien => {
+            s.id = ""
+            ""
+        }
+        _ => {
+            posicion = .None
+            causa_de(r)
+        }
+    }
+}
+
+priv fn causa_de(r: Respuesta) -> str {
+    if r.estado == 401 || r.estado == 403 { return "el servidor no acepta la clave" }
+    if (try std.json.decode<nucleo.Fallo>(r.cuerpo)) is .Ok(f) && !f.error.is_empty() { return f.error.clone() }
+    "el servidor respondió ${r.estado}"
+}

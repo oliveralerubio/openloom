@@ -1,0 +1,71 @@
+/// La cámara en círculo, la cuenta atrás y los controles: otro programa, con una línea JSON por mensaje.
+namespace toma
+
+pub struct Burbuja { hijo: std.sys.IoChild, resto: std.bytes.Bytes }
+
+pub enum Suceso { Lista, Contada, Pide { p: Pedido }, Error { texto: str }, Cerrada, Nada }
+
+@derive(std.Json)
+pub struct Evento { evento: str, que: Option<str>, texto: Option<str> }
+
+/// `None` si no está instalada.
+priv fn abrir_burbuja(zona: Zona, camara: str, fuera: bool) -> Option<Burbuja> needs { std.sys.Process } {
+    let orden = std.sys.command("burbuja")
+    for a in ["--zona", zona.texto(), "--controles", if fuera { "fuera" } else { "no" }] { std.sys.arg(mut orden, a) }
+    if !camara.is_empty() { for a in ["--camara", camara.clone()] { std.sys.arg(mut orden, a) } }
+    let opciones = std.sys.SpawnOptions.piped()
+    opciones.stderr = .Null
+    match move (try std.sys.spawn_io(orden, opciones)) {
+        .Ok(hijo) => .Some(Burbuja { hijo: hijo, resto: std.bytes.Bytes.new() })
+        .Err(_) => .None
+    }
+}
+
+priv fn leer_suceso(linea: str) -> Suceso {
+    let .Ok(e) = try std.json.decode<Evento>(linea) else { return .Nada }
+    match e.evento {
+        "lista" => .Lista
+        "contada" => .Contada
+        "error" => .Error { texto: e.texto ?? "" }
+        "pedir" => {
+            match Pedido.leer(e.que ?? "") {
+                .Some(p) if p != .Estado => .Pide { p: p }
+                _ => .Nada
+            }
+        }
+        _ => .Nada
+    }
+}
+
+/// Lo siguiente que cuenta la burbuja, esperando como mucho `ms`.
+pub fn Burbuja.oir(mut b: Burbuja, ms: u64) -> Suceso {
+    let corte = std.bytes.find(b.resto, 0, b.resto.len(), b"\n")
+    if corte >= b.resto.len() {
+        let leido = try { std.sys.IoChild.read_stdout_within(mut b.hijo, mut b.resto, ms * 1_000_000)? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return .Nada
+            std.sys.IoError { .. } => return .Cerrada
+        }
+        if leido == 0 || b.resto.len() > 65_536 { return .Cerrada }
+        corte = std.bytes.find(b.resto, 0, b.resto.len(), b"\n")
+        if corte >= b.resto.len() { return .Nada }
+    }
+    let linea = std.text.from_utf8_lossy(b.resto.view_of()[0..corte])
+    b.resto = std.bytes.Bytes.from_vec(b.resto.view_of()[corte + 1..].to_vec())
+    leer_suceso(linea)
+}
+
+/// Si ya no escucha da igual: `oir` dirá que se cerró.
+pub fn Burbuja.ordenar(mut b: Burbuja, json: str) {
+    std.sys.IoChild.write_all(mut b.hijo, "$json\n") ?? ()
+}
+
+priv fn cerrar_burbuja(move b: Burbuja) needs { std.sys.Process } {
+    b.ordenar("{\"orden\":\"salir\"}")
+    std.sys.IoChild.close_stdin(mut b.hijo)
+    let _ = std.sys.IoChild.wait_within(mut b.hijo, 1_000_000_000) ?? .None
+    std.sys.IoChild.abort(move b.hijo)
+}
+
+pub fn soltar(move burbuja: Vec<Burbuja>) needs { std.sys.Process } {
+    burbuja.drain_with { move b => cerrar_burbuja(move b) }
+}

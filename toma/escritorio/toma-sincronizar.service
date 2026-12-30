@@ -1,0 +1,11 @@
+[Unit]
+Description=Termina de subir las grabaciones de toma que quedaron a medias
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/toma sincronizar
+# 1 es «sigue sin haber red»: lo intenta otra vez el timer.
+SuccessExitStatus=1
+TimeoutStartSec=6h
+Nice=10

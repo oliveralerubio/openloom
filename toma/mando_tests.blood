@@ -1,0 +1,86 @@
+namespace toma
+
+priv fn orden(texto: str) -> str {
+    let args: Vec<str> = if texto.is_empty() { [] } else { texto.split(" ") }
+    match (try interpretar(args)) {
+        .Ok(o) => "$o"
+        .Err(u) => "mal: ${u.causa}"
+    }
+}
+
+test "órdenes bien y mal escritas" {
+    assert interpretar([])? == .Alternar
+    let o = Opciones { sitio: .Region, con_camara: false, audio: .Some(.Nada), espacio: "x" }
+    assert interpretar("grabar --region --sin-camara --audio nada --espacio x".split(" "))? == .Grabar { o: o }
+    assert interpretar("copiar 0123456789abcdefghijAB".split(" "))? == .Copiar { id: "0123456789abcdefghijAB" }
+    assert interpretar(["abrir"])? == .Abrir { id: "" }
+    for m in ["grabar --region --ventana", "grabar --audio", "grabar --audio radio", "grabar --camara --sin-camara", "borrar", "borrar ../x", "abrir --region", "parar ya", "bailar"] {
+        assert orden(m).starts_with("mal: ")
+    }
+}
+
+test "configuración" {
+    let c = leer_config("# hola\nservidor = \"https://t.example/\"\naudio = \"ambos\" # los dos\n\nespacio=\"uno\"\n")?
+    assert c == Config { servidor: "https://t.example", audio: .Ambos, espacio: "uno" }
+    for m in ["", "servidor = \"http://t.example\"", "servidor = https://t.example", "servidor = \"https://t.example\"\naudio = \"alto\"", "servidor = \"https://t.example\"\notra = \"x\"", "servidor = \"https://t.example\" x"] {
+        assert (try leer_config(m)).is_err()
+    }
+}
+
+test "http solo hacia este equipo" {
+    assert es_local("http://127.0.0.1:80/x")
+    for u in ["http://127.0.0.1.malo.example/", "http://127.0.0.1@malo.example/", "http://malo.example/", "https://127.0.0.1/"] { assert !es_local(u) }
+}
+
+test "zonas del selector, con medidas pares y monitores a la izquierda" {
+    assert leer_zona("-1920,30 641x361\n") == .Some(Zona { x: -1920, y: 30, ancho: 640, alto: 360 })
+    assert (leer_zona("0,0 640x360") ?? Zona { x: 0, y: 0, ancho: 0, alto: 0 }).texto() == "640x360+0+0"
+    for m in ["", "640x360", "a,b cxd", "1,2,3 4x5"] { assert leer_zona(m).is_none() }
+}
+
+test "solo se encoge lo que pasa de 1080p en píxeles reales" {
+    let m = leer_monitores("[{\"name\":\"A\",\"x\":0,\"y\":0,\"width\":2560,\"height\":1440,\"scale\":1.0,\"transform\":0,\"otra\":1},{\"name\":\"B\",\"x\":2560,\"y\":0,\"width\":3840,\"height\":2160,\"scale\":2.0,\"transform\":1}]")
+    assert m[1].zona() == Zona { x: 2560, y: 0, ancho: 1080, alto: 1920 }
+    assert !pasa_de_1080(Zona { x: 0, y: 0, ancho: 1200, alto: 700 }, m)
+    assert pasa_de_1080(Zona { x: 2600, y: 0, ancho: 1000, alto: 700 }, m)
+    assert pasa_de_1080(m[0].zona(), m)
+}
+
+test "la grabadora nunca oye el micrófono si no se pidió" {
+    let z = Fuente.Pedazo { z: Zona { x: 1, y: 2, ancho: 640, alto: 360 } }
+    let nada = std.text.join(argumentos_grabadora(z, false, .Nada, "v.mp4", "s"), " ")
+    assert !nada.contains(" -a ") && !nada.contains(" -s ") && nada.contains("-w 640x360+1+2 ")
+    let pc = std.text.join(argumentos_grabadora(z, true, .Pc, "v.mp4", "s"), " ")
+    assert pc.contains("-a default_output -o") && !pc.contains("default_input") && pc.contains("-s 1920x1080")
+}
+
+test "lo que cuenta la burbuja" {
+    assert leer_suceso("{\"evento\":\"lista\"}") is .Lista
+    assert leer_suceso("{\"evento\":\"pedir\",\"que\":\"pausa\"}") is .Pide(.Pausa)
+    assert leer_suceso("{\"evento\":\"error\",\"texto\":\"x\"}") is .Error("x")
+    for l in ["", "{", "{\"evento\":\"pedir\",\"que\":\"volar\"}", "{\"evento\":\"otra\"}"] { assert leer_suceso(l) is .Nada }
+}
+
+/// Un escritorio apagado.
+priv layer Apagado: std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .NotFound, path: cmd.program.clone() }
+    }
+    ..
+}
+
+test "la marca de silencio solo se quita cuando el escritorio contesta" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/e")?
+        std.sys.write_text(marca("/e"), "")?
+        provide { std.sys.Process.Test, Apagado } { devolver_silencio("/e") }
+        assert std.sys.Fs.exists(marca("/e"))?
+        provide { std.sys.Process.Test } {
+            devolver_silencio("/e")
+            assert !std.sys.Fs.exists(marca("/e"))?
+            // No contestó «off»: no se calla nada, y así no se toca nada al volver.
+            silenciar("/e")
+            assert !std.sys.Fs.exists(marca("/e"))?
+        }
+    }
+}

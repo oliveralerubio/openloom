@@ -1,0 +1,139 @@
+/// De un audio y sus silencios a frases con hora. Sin red ni disco.
+namespace toma
+
+@derive(Eq, Copy, Show)
+pub struct Tramo { desde: u64, hasta: u64 }
+
+/// Whisper oye de 30 en 30 segundos: una pieza cabe entera.
+const PIEZA_MAX: u64 = 25_000
+const PIEZA_MIN: u64 = 5_000
+
+/// Los silencios que escribe el filtro `silencedetect` de ffmpeg, en milisegundos.
+priv fn leer_silencios(salida: str, total: u64) -> Vec<Tramo> {
+    let silencios: Vec<Tramo> = []
+    let desde: Option<u64> = .None
+    for linea in salida.lines() {
+        if tras(linea, "silence_start: ") is .Some(ms) { desde = .Some(ms) }
+        if tras(linea, "silence_end: ") is .Some(ms) {
+            if desde is .Some(d) { silencios.push(Tramo { desde: d, hasta: std.num.min(ms, total) }) }
+            desde = .None
+        }
+    }
+    if desde is .Some(d) && d < total { silencios.push(Tramo { desde: d, hasta: total }) }
+    silencios
+}
+
+priv fn tras(linea: str, marca: str) -> Option<u64> {
+    let en = try { linea.find(marca)? } catch { NotFound { .. } => return .None }
+    let resto = linea[en + marca.len()..].clone()
+    let numero = resto.trim().split(" ")[0].clone()
+    let .Ok(s) = try std.num.parse_f64(numero) else { return .None }
+    .Some((s * 1000.0).to_u64())
+}
+
+/// Milisegundos con voz entre dos momentos.
+priv fn voz(silencios: Vec<Tramo>, desde: u64, hasta: u64) -> u64 {
+    let v = hasta - desde
+    for s in silencios {
+        let a = std.num.max(s.desde, desde)
+        let b = std.num.min(s.hasta, hasta)
+        if a < b { v -= b - a }
+    }
+    v
+}
+
+/// Trozos de hasta 25 s cortados en mitad de un silencio. Los que no tienen voz no salen.
+priv fn cortar(silencios: Vec<Tramo>, total: u64) -> Vec<Tramo> {
+    let piezas: Vec<Tramo> = []
+    let desde: u64 = 0
+    while desde < total {
+        let hasta = std.num.min(desde + PIEZA_MAX, total)
+        if hasta < total {
+            for s in silencios {
+                let medio = (s.desde + s.hasta) / 2
+                if medio >= desde + PIEZA_MIN && medio <= desde + PIEZA_MAX { hasta = medio }
+            }
+        }
+        if voz(silencios, desde, hasta) > 300 { piezas.push(Tramo { desde: desde, hasta: hasta }) }
+        desde = hasta
+    }
+    piezas
+}
+
+/// Parte un texto en frases que caben en un subtítulo.
+priv fn partir(texto: str) -> Vec<str> {
+    let frases: Vec<str> = []
+    let actual = ""
+    for palabra in texto.replace("\n", " ").split(" ") {
+        if palabra.is_empty() { continue }
+        if !actual.is_empty() { actual.push(" ") }
+        actual.push(palabra)
+        let fin = palabra.ends_with(".") || palabra.ends_with("?") || palabra.ends_with("!") || palabra.ends_with("…")
+        let coma = palabra.ends_with(",") || palabra.ends_with(";") || palabra.ends_with(":")
+        if fin || (coma && actual.len() >= 70) || actual.len() >= 100 {
+            frases.push(actual.clone())
+            actual = ""
+        }
+    }
+    if !actual.is_empty() { frases.push(actual) }
+    frases
+}
+
+/// Reparte lo dicho en una pieza: cada frase dura lo que le toca por su largo, sin contar los
+/// silencios, y acaba en el silencio más cercano si hay uno a menos de un segundo.
+priv fn repartir(texto: str, pieza: Tramo, silencios: Vec<Tramo>) -> Vec<nucleo.Frase> {
+    let partes = partir(texto)
+    let letras: u64 = 0
+    for p in partes { letras += p.len() }
+    let hablado = voz(silencios, pieza.desde, pieza.hasta)
+    let frases: Vec<nucleo.Frase> = []
+    let desde = momento(silencios, pieza, 0)
+    let van: u64 = 0
+    for i in 0..partes.len() {
+        van += partes[i].len()
+        let hasta = momento(silencios, pieza, hablado * van / letras)
+        let sigue = hasta
+        let cerca: u64 = 1_000
+        for s in silencios {
+            if s.desde <= desde || s.hasta >= pieza.hasta { continue }
+            let lejos = if hasta < s.desde { s.desde - hasta } else if hasta > s.hasta { hasta - s.hasta } else { 0 }
+            if lejos < cerca && i + 1 < partes.len() {
+                cerca = lejos
+                hasta = s.desde
+                sigue = s.hasta
+            }
+        }
+        frases.push(nucleo.Frase { desde_ms: desde, hasta_ms: std.num.max(hasta, desde + 1), texto: partes[i].clone() })
+        desde = std.num.max(sigue, desde + 1)
+    }
+    frases
+}
+
+/// En qué momento de la grabación van `v` milisegundos de voz desde que empieza la pieza.
+priv fn momento(silencios: Vec<Tramo>, pieza: Tramo, v: u64) -> u64 {
+    let en = pieza.desde
+    let quedan = v
+    for s in silencios {
+        if s.hasta <= en || s.desde >= pieza.hasta { continue }
+        let antes = if s.desde > en { s.desde - en } else { 0 }
+        if antes > quedan || (antes == quedan && v > 0) { return en + quedan }
+        quedan -= antes
+        en = s.hasta
+    }
+    std.num.min(en + quedan, pieza.hasta)
+}
+
+/// Los capítulos que propone el modelo, por número de frase, con su hora. Los que no existen o
+/// van hacia atrás se saltan, y el primero siempre empieza en cero.
+priv fn fechar(propuestos: Vec<CapituloPropuesto>, frases: Vec<nucleo.Frase>) -> Vec<nucleo.Capitulo> {
+    let salida: Vec<nucleo.Capitulo> = []
+    let minima: u64 = 0
+    for c in propuestos {
+        let titulo = c.titulo.trim()
+        if c.frase < minima || c.frase >= frases.len() || titulo.is_empty() { continue }
+        let en = if salida.is_empty() { 0 } else { frases[c.frase].desde_ms }
+        salida.push(nucleo.Capitulo { desde_ms: en, titulo: titulo.clone() })
+        minima = c.frase + 1
+    }
+    salida
+}

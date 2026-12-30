@@ -1,0 +1,55 @@
+namespace toma
+
+/// Qué se graba. El pedazo va en las coordenadas del escritorio, como las da el selector.
+@derive(Eq, Show)
+pub enum Fuente {
+    Pedazo { z: Zona }
+    Pantalla { nombre: str, z: Zona }
+    Camara { ruta: str }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Zona { x: i64, y: i64, ancho: u64, alto: u64 }
+
+/// `WxH+X+Y`.
+pub fn Zona.texto(z: Zona) -> str { "${z.ancho}x${z.alto}+${z.x}+${z.y}" }
+
+/// «X,Y WxH», como lo escribe `omarchy-capture-region`. H.264 pide medidas pares.
+priv fn leer_zona(s: str) -> Option<Zona> {
+    let partes = s.trim().split(" ")
+    if partes.len() != 2 { return .None }
+    let en = partes[0].split(",")
+    let mide = partes[1].split("x")
+    if en.len() != 2 || mide.len() != 2 { return .None }
+    try {
+        let ancho = std.num.parse_u64(mide[0])?
+        let alto = std.num.parse_u64(mide[1])?
+        .Some(Zona { x: std.num.parse_i64(en[0])?, y: std.num.parse_i64(en[1])?, ancho: ancho - ancho % 2, alto: alto - alto % 2 })
+    } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+@derive(std.Json)
+pub struct Monitor { name: str, x: i64, y: i64, width: u64, height: u64, scale: f64, transform: u64 }
+
+/// Lo que contesta `hyprctl monitors -j`.
+priv fn leer_monitores(texto: str) -> Vec<Monitor> { std.json.decode<Vec<Monitor>>(texto) ?? [] }
+
+pub fn Monitor.zona(m: Monitor) -> Zona {
+    let ancho = (m.width.to_f64() / m.scale).to_u64()
+    let alto = (m.height.to_f64() / m.scale).to_u64()
+    if m.transform % 2 == 1 { Zona { x: m.x, y: m.y, ancho: alto, alto: ancho } } else { Zona { x: m.x, y: m.y, ancho: ancho, alto: alto } }
+}
+
+/// `true` si en píxeles reales pasa de 1080p. La grabadora también agranda, así que el tope solo se
+/// le pone a lo que hay que encoger.
+priv fn pasa_de_1080(z: Zona, monitores: Vec<Monitor>) -> bool {
+    let escala: f64 = 1.0
+    for m in monitores {
+        let en = m.zona()
+        if z.x >= en.x && z.y >= en.y && z.x < en.x + en.ancho.to_i64() && z.y < en.y + en.alto.to_i64() { escala = m.scale }
+    }
+    z.ancho.to_f64() * escala > 1920.0 || z.alto.to_f64() * escala > 1080.0
+}

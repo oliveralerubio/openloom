@@ -1,0 +1,75 @@
+/// Los programas del escritorio: avisos, portapapeles y no molestar. Todos se buscan en el PATH.
+namespace toma
+
+/// Lo que escribió el programa si salió con 0.
+priv fn correr(args: Vec<str>, limite_s: u64) -> Option<str> needs { std.sys.Process } {
+    let orden = std.sys.command(args[0])
+    for i in 1..args.len() { std.sys.arg(mut orden, args[i]) }
+    std.sys.timeout(mut orden, limite_s * 1_000_000_000)
+    orden.stderr = .Null
+    let .Ok(s) = try std.sys.Process.run_status(orden) else { return .None }
+    if !s.timed_out && s.status is .Code(0) { .Some(s.stdout.clone()) } else { .None }
+}
+
+/// Igual, para lo que deja un proceso detrás: no se espera a que cierre su salida.
+priv fn lanzar(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let orden = std.sys.command(args[0])
+    for i in 1..args.len() { std.sys.arg(mut orden, args[i]) }
+    std.sys.timeout(mut orden, 10_000_000_000)
+    orden.stdout = .Null
+    orden.stderr = .Null
+    let .Ok(s) = try std.sys.Process.run_status(orden) else { return false }
+    !s.timed_out && s.status is .Code(0)
+}
+
+priv fn copiar(texto: str) -> bool needs { std.sys.Process } { lanzar(["wl-copy", "--", texto.clone()]) }
+
+priv fn abrir(enlace: str) -> bool needs { std.sys.Process } { lanzar(["xdg-open", enlace.clone()]) }
+
+priv fn avisar(titulo: str, texto: str) needs { std.sys.Process } {
+    let _ = lanzar(["omarchy-notification-send", "--app-name", "toma", "-g", "󰑋", titulo.clone(), texto.clone()])
+}
+
+/// Se va antes de que empiece la grabación, para no salir en ella.
+priv fn avisar_breve(titulo: str, texto: str) needs { std.sys.Process } {
+    let _ = lanzar(["omarchy-notification-send", "--app-name", "toma", "-g", "󰑋", "--transient", "-t", "2300", titulo.clone(), texto.clone()])
+}
+
+priv fn avisar_enlace(titulo: str, texto: str, enlace: str) needs { std.sys.Process } {
+    let _ = lanzar([
+        "omarchy-notification-send", "--app-name", "toma", "-g", "󰑋", titulo.clone(), texto.clone(),
+        "--action", "Abrir", "xdg-open", enlace.clone(), "--action", "Copiar", "wl-copy", enlace.clone(),
+    ])
+}
+
+priv fn avisar_fallo(titulo: str, texto: str) needs { std.sys.Process } {
+    let _ = lanzar(["omarchy-notification-send", "--app-name", "toma", "-u", "critical", "-t", "8000", titulo.clone(), texto.clone()])
+}
+
+/// La marca existe mientras las notificaciones estén calladas por toma.
+priv fn marca(estado: str) -> str { std.path.join(estado, "silencio") }
+
+priv fn silenciar(estado: str) needs { std.sys.Process, std.sys.Fs } {
+    if (correr(["omarchy-shell", "notifications", "isDnd"], 5) ?? "").trim() != "off" { return }
+    std.sys.write_text(marca(estado), "") catch { std.sys.IoError { .. } => return }
+    let _ = lanzar(["omarchy-shell", "notifications", "setDnd", "on"])
+    let _ = lanzar(["omarchy-shell", "-q", "omarchy.indicators", "refresh"])
+}
+
+/// Repetirla no hace nada. Si el escritorio no contesta, la marca queda y la próxima vez se arregla.
+priv fn devolver_silencio(estado: str) needs { std.sys.Process, std.sys.Fs } {
+    if !(std.sys.Fs.exists(marca(estado)) ?? false) { return }
+    if lanzar(["omarchy-shell", "notifications", "setDnd", "off"]) { quitar(marca(estado)) ?? () }
+    let _ = lanzar(["omarchy-shell", "-q", "omarchy.indicators", "refresh"])
+}
+
+priv fn decir(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
+
+priv fn dormir(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// «2026-12-30_14-19-05», en la hora de aquí.
+priv fn fecha_ahora() -> str needs { std.sys.Clock } {
+    let ahora = std.sys.Clock.wall()
+    let d = std.time.local(ahora) catch { std.sys.IoError { .. } => std.time.utc(ahora) }
+    std.time.format_civil(d, "%Y-%m-%d_%H-%M-%S")
+}

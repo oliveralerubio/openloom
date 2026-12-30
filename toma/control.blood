@@ -1,0 +1,71 @@
+/// Cómo le habla un `toma` a otro que está grabando: una palabra por un socket de este usuario.
+namespace toma
+
+@derive(Eq, Copy, Show)
+pub enum Pedido {
+    Parar
+    Pausa
+    Reiniciar
+    Descartar
+    Dibujar
+    Estado
+    /// Llegó TERM o HUP: guarda y sale sin esperar a la subida.
+    Terminar
+}
+
+priv const PEDIDOS: [(str, Pedido); 6] = [("parar", .Parar), ("pausa", .Pausa), ("reiniciar", .Reiniciar), ("descartar", .Descartar), ("dibujar", .Dibujar), ("estado", .Estado)]
+
+pub fn Pedido.leer(s: str) -> Option<Pedido> {
+    for (nombre, p) in PEDIDOS { if nombre == s { return .Some(p) } }
+    .None
+}
+
+pub fn Pedido.nombre(p: Pedido) -> str {
+    for (nombre, otro) in PEDIDOS { if otro == p { return nombre.clone() } }
+    "terminar"
+}
+
+/// Lo que se ve en la barra.
+@derive(std.Json, Eq, Show)
+pub struct Situacion {
+    /// `libre`, `eligiendo`, `contando`, `grabando`, `pausada` o `subiendo`.
+    estado: str,
+    segundos: u64,
+    enlace: str,
+    /// Grabaciones que aún no están del todo en el servidor.
+    pendientes: u64,
+}
+
+priv fn escuchar_control(ruta: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+    quitar(ruta)?
+    let o = std.sys.Unix.listen_with_mode(ruta, 8, 384)?
+    errdefer std.sys.Net.close_quiet(move o)
+    std.sys.Net.set_nonblocking(o, true)?
+    o
+}
+
+/// Un pedido si alguien lo mandó. A `estado` se le contesta aquí mismo.
+priv fn atender_control(oyente: std.os.Fd, s: Situacion) -> Option<Pedido> needs { std.sys.Unix, std.sys.Net } {
+    let .Ok(cliente) = try std.sys.Unix.accept(oyente) else { return .None }
+    defer std.sys.Net.close_quiet(move cliente)
+    try {
+        std.sys.Net.set_nonblocking(cliente, false)?
+        let b = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(cliente, mut b, 64)?
+        let p = Pedido.leer(std.text.from_utf8_lossy(b).trim())
+        std.sys.Net.send(cliente, if p is .Some(.Estado) { std.json.encode(s) } else { "ok" })?
+        if p is .Some(.Estado) { .None } else { p }
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// La respuesta del `toma` que está grabando, o nada si no hay ninguno.
+priv fn mandar(ruta: str, p: Pedido) -> Option<str> needs { std.sys.Unix, std.sys.Net } {
+    let .Ok(fd) = try std.sys.Unix.connect(ruta) else { return .None }
+    defer std.sys.Net.close_quiet(move fd)
+    try {
+        std.sys.Net.send(fd, p.nombre())?
+        let b = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(fd, mut b, 4096)? > 0 {}
+        if b.is_empty() { .None } else { .Some(std.text.from_utf8_lossy(b)) }
+    } catch { std.sys.IoError { .. } => .None }
+}

@@ -1,0 +1,106 @@
+namespace toma
+
+/// La orden está mal escrita: sale con 2.
+@derive(Show)
+pub struct Uso { causa: str }
+
+@derive(Eq, Copy, Show)
+pub enum Sitio { Elegir, Region, Ventana, Pantalla, SoloCamara }
+
+@derive(Eq, Show)
+pub struct Opciones {
+    sitio: Sitio = .Elegir
+    con_camara: bool = true
+    audio: Option<Audio> = .None
+    espacio: str = ""
+}
+
+@derive(Eq, Show)
+pub enum Orden {
+    Ayuda
+    /// Empieza, o para si ya graba.
+    Alternar
+    Grabar { o: Opciones }
+    Mandar { p: Pedido }
+    Lista { espacio: str }
+    /// Vacío: la última.
+    Abrir { id: str }
+    Copiar { id: str }
+    Borrar { id: str }
+    Subir { archivo: str, espacio: str }
+    Sincronizar
+    Estado { json: bool }
+}
+
+priv fn mal(causa: str) -> Uso { Uso { causa: causa.clone() } }
+
+priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
+    if args.is_empty() { return .Alternar }
+    let orden = args[0].clone()
+    let admite = match orden {
+        "grabar" => "--region --ventana --pantalla --camara --sin-camara --audio --espacio"
+        "lista" | "subir" => "--espacio"
+        "estado" => "--json"
+        _ => ""
+    }
+    let o = Opciones {}
+    let json = false
+    let suelto = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if !a.starts_with("--") {
+            if !suelto.is_empty() || !"abrir copiar borrar subir".split(" ").contains(orden) { fail mal("a $orden le sobra «$a»") }
+            suelto = a
+            continue
+        }
+        if !admite.split(" ").contains(a) { fail mal("$orden no admite «$a»") }
+        match a {
+            "--json" => json = true
+            "--sin-camara" => o.con_camara = false
+            "--audio" | "--espacio" => {
+                if i == args.len() || args[i].is_empty() { fail mal("falta el valor de $a") }
+                if a == "--espacio" { o.espacio = args[i].clone() } else {
+                    o.audio = Audio.leer(args[i])
+                    if o.audio.is_none() { fail mal("--audio debe ser micro, pc, ambos o nada") }
+                }
+                i += 1
+            }
+            _ => {
+                if o.sitio != .Elegir { fail mal("elige solo uno: --region, --ventana, --pantalla o --camara") }
+                o.sitio = match a {
+                    "--region" => .Region
+                    "--ventana" => .Ventana
+                    "--pantalla" => .Pantalla
+                    _ => .SoloCamara
+                }
+            }
+        }
+    }
+    if o.sitio is .SoloCamara && !o.con_camara { fail mal("--camara y --sin-camara no van juntas") }
+    if "abrir copiar borrar".split(" ").contains(orden) && !suelto.is_empty() && !nucleo.es_id(suelto) { fail mal("«$suelto» no es un id") }
+    match orden {
+        "ayuda" | "--help" | "-h" => .Ayuda
+        "grabar" => .Grabar { o: o }
+        "parar" => .Mandar { p: .Parar }
+        "pausa" => .Mandar { p: .Pausa }
+        "reiniciar" => .Mandar { p: .Reiniciar }
+        "descartar" => .Mandar { p: .Descartar }
+        "dibujar" => .Mandar { p: .Dibujar }
+        "lista" => .Lista { espacio: o.espacio }
+        "abrir" => .Abrir { id: suelto }
+        "copiar" => .Copiar { id: suelto }
+        "borrar" => {
+            if suelto.is_empty() { fail mal("di qué id quieres borrar") }
+            .Borrar { id: suelto }
+        }
+        "subir" => {
+            if suelto.is_empty() { fail mal("di qué archivo quieres subir") }
+            .Subir { archivo: suelto, espacio: o.espacio }
+        }
+        "sincronizar" => .Sincronizar
+        "estado" => .Estado { json: json }
+        _ => fail mal("no conozco la orden «$orden»")
+    }
+}

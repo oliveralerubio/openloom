@@ -1,0 +1,81 @@
+namespace toma
+
+/// Qué hay que hacer con una grabación. `Apartada` quita el video del servidor y conserva el
+/// archivo; `Descartada` quita los dos.
+@derive(std.Json, Eq, Copy, Show)
+pub enum Fase { Grabando, Grabada, Apartada, Descartada }
+
+/// Lo que decide quien graba. Solo lo escribe quien graba.
+@derive(std.Json, Eq, Show)
+pub struct Ficha {
+    pub archivo: str,
+    pub titulo: str,
+    pub espacio: str,
+    pub fase: Fase,
+    /// El enlace ya se copió al parar: no hace falta avisar cuando termine de subir.
+    pub enlace_dado: bool,
+}
+
+/// Lo que ya hizo el servidor. Solo lo escribe quien sube.
+@derive(std.Json, Eq, Show)
+pub struct Subida {
+    pub id: str,
+    pub enlace: str,
+    pub cerrada: bool,
+    /// El servidor ya no tiene el video: no se vuelve a crear.
+    pub perdida: bool,
+    pub intentos_texto: u64,
+}
+
+pub fn Subida.nueva() -> Subida { Subida { id: "", enlace: "", cerrada: false, perdida: false, intentos_texto: 0 } }
+
+priv fn privada(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? { return }
+    std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "/")?
+    if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err(e) && e.kind != .Exists { fail e.clone() }
+}
+
+/// Una carpeta nueva con su ficha dentro. La carpeta existe mientras quede algo por hacer.
+priv fn crear_carpeta(estado: str, nombre: str, ficha: Ficha) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    privada(estado)?
+    let dir = std.path.join(estado, nombre)
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    guardar_ficha(dir, ficha)?
+    dir
+}
+
+priv fn guardar_ficha(dir: str, f: Ficha) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(std.path.join(dir, "grabacion.json"), std.json.encode(f), .Ordered)?
+}
+
+priv fn guardar_subida(dir: str, s: Subida) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(std.path.join(dir, "subida.json"), std.json.encode(s), .Ordered)?
+}
+
+priv fn leer_ficha(dir: str) -> Ficha needs { std.sys.Fs } fails { Falla } {
+    let ruta = std.path.join(dir, "grabacion.json")
+    try { std.json.decode<Ficha>(std.sys.Fs.read_text(ruta)?)? } catch { _ => fail Falla { causa: "no se entiende $ruta" } }
+}
+
+priv fn leer_subida(dir: str) -> Subida needs { std.sys.Fs } fails { Falla } {
+    let ruta = std.path.join(dir, "subida.json")
+    if !(std.sys.Fs.exists(ruta) ?? false) { return Subida.nueva() }
+    try { std.json.decode<Subida>(std.sys.Fs.read_text(ruta)?)? } catch { _ => fail Falla { causa: "no se entiende $ruta" } }
+}
+
+/// Las grabaciones con algo por hacer, de la más vieja a la más nueva.
+priv fn pendientes(estado: str) -> Vec<str> needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    for e in std.sys.Fs.list(estado) ?? [] {
+        let dir = std.path.join(estado, e.name)
+        if std.sys.Fs.exists(std.path.join(dir, "grabacion.json")) ?? false { dirs.push(dir) }
+    }
+    dirs.sort()
+    dirs
+}
+
+priv fn largo(ruta: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(ruta)?.len } catch { std.sys.IoError { .. } => 0 } }
+
+priv fn quitar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.sys.Fs.remove(ruta)) is .Err(e) && e.kind != .NotFound { fail e.clone() }
+}

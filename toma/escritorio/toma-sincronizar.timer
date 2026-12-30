@@ -1,0 +1,9 @@
+[Unit]
+Description=Cada 5 minutos, toma sincronizar
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

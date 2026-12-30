@@ -1,0 +1,72 @@
+namespace toma
+
+const SALIDA: str = "[x] silence_start: 0\n[x] silence_end: 0.4331 | silence_duration: 0.4331\nruido\n[x] silence_start: 7.1435\n[x] silence_end: 7.4978 | silence_duration: 0.35\n[x] silence_start: 15\n"
+
+test "silencios de ffmpeg, también el que llega al final" {
+    let esperados: Vec<Tramo> = [Tramo { desde: 0, hasta: 433 }, Tramo { desde: 7143, hasta: 7497 }, Tramo { desde: 15_000, hasta: 16_000 }]
+    assert leer_silencios(SALIDA, 16_000) == esperados
+}
+
+test "las piezas cubren la voz, no pasan de 25 s y se cortan en silencios" {
+    let silencios: Vec<Tramo> = [Tramo { desde: 9_000, hasta: 10_000 }, Tramo { desde: 20_000, hasta: 21_000 }, Tramo { desde: 60_000, hasta: 100_000 }]
+    let piezas = cortar(silencios, 110_000)
+    assert piezas[0] == Tramo { desde: 0, hasta: 20_500 }
+    assert piezas[1] == Tramo { desde: 20_500, hasta: 45_500 }
+    for i in 0..piezas.len() {
+        assert piezas[i].hasta - piezas[i].desde <= PIEZA_MAX
+        if i > 0 { assert piezas[i].desde >= piezas[i - 1].hasta }
+    }
+    let oida: u64 = 0
+    for p in piezas { oida += voz(silencios, p.desde, p.hasta) }
+    assert oida == voz(silencios, 0, 110_000)
+}
+
+test "un audio en silencio no da piezas" {
+    assert cortar([Tramo { desde: 0, hasta: 30_000 }], 30_000).is_empty()
+    assert cortar([], 0).is_empty()
+}
+
+test "cada frase cae en su sitio y las pausas quedan fuera" {
+    let silencios: Vec<Tramo> = [Tramo { desde: 0, hasta: 500 }, Tramo { desde: 2_600, hasta: 3_000 }]
+    let frases = repartir("Una frase así. Otra frase así.", Tramo { desde: 0, hasta: 5_000 }, silencios)
+    assert frases.len() == 2
+    assert frases[0] == nucleo.Frase { desde_ms: 500, hasta_ms: 2_600, texto: "Una frase así." }
+    assert frases[1] == nucleo.Frase { desde_ms: 3_000, hasta_ms: 5_000, texto: "Otra frase así." }
+}
+
+test "las horas siempre avanzan y no salen de la pieza" (seed: u64, mut t: std.Tape) {
+    let silencios: Vec<Tramo> = []
+    let en: u64 = 0
+    while en < 24_000 {
+        let desde = en + t.pick(3_000)
+        let hasta = desde + 300 + t.pick(1_500)
+        if hasta < 25_000 { silencios.push(Tramo { desde: desde, hasta: hasta }) }
+        en = hasta + 1
+    }
+    let texto = ""
+    for _ in 0..1 + t.pick(60) { texto.push(if t.pick(5) == 0 { "fin. " } else { "palabra " }) }
+    let antes: u64 = 0
+    for f in repartir(texto, Tramo { desde: 0, hasta: 25_000 }, silencios) {
+        assert f.desde_ms >= antes
+        assert f.hasta_ms > f.desde_ms
+        assert f.hasta_ms <= 25_100
+        antes = f.hasta_ms
+    }
+}
+
+test "un texto sin puntos se parte igual" {
+    for f in partir(std.text.repeat("palabra ", 60)) { assert f.len() <= 110 }
+}
+
+test "capítulos fuera de sitio se saltan y el primero empieza en cero" {
+    let frases: Vec<nucleo.Frase> = []
+    for i in 0..5 { frases.push(nucleo.Frase { desde_ms: 1_000 + i * 1_000, hasta_ms: 2_000 + i * 1_000, texto: "x" }) }
+    let c = fechar([
+        CapituloPropuesto { frase: 0, titulo: "Uno" },
+        CapituloPropuesto { frase: 3, titulo: " Dos " },
+        CapituloPropuesto { frase: 2, titulo: "atrás" },
+        CapituloPropuesto { frase: 9, titulo: "no existe" },
+    ], frases)
+    let esperados: Vec<nucleo.Capitulo> = [nucleo.Capitulo { desde_ms: 0, titulo: "Uno" }, nucleo.Capitulo { desde_ms: 4_000, titulo: "Dos" }]
+    assert c == esperados
+}

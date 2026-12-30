@@ -1,0 +1,109 @@
+namespace toma
+
+@derive(Eq, Copy, Show)
+pub enum Audio { Micro, Pc, Ambos, Nada }
+
+pub fn Audio.leer(s: str) -> Option<Audio> {
+    match s {
+        "micro" => .Some(.Micro)
+        "pc" => .Some(.Pc)
+        "ambos" => .Some(.Ambos)
+        "nada" => .Some(.Nada)
+        _ => .None
+    }
+}
+
+/// `~/.config/toma/toma.toml`.
+@derive(Eq, Show)
+pub struct Config {
+    servidor: str = ""
+    espacio: str = "personal"
+    audio: Audio = .Micro
+    /// Vacía: la primera que haya.
+    camara: str = ""
+    /// Dónde guarda Muster la clave.
+    clave: str = "native://toma/TOMA_CLAVE"
+    /// Con qué nombre se le pide a Muster: sin uno no da secretos con permisos.
+    agente: str = "hermes"
+    modelo: str = "qwen3.5:9b"
+}
+
+/// Solo líneas `nombre = "valor"`, en blanco o con `#`: es todo lo que necesita.
+priv fn leer_config(texto: str) -> Config fails { Falla } {
+    let c = Config {}
+    for cruda in texto.lines() {
+        let linea = cruda.trim()
+        if linea.is_empty() || linea.starts_with("#") { continue }
+        let mal = Falla { causa: "toma.toml: no entiendo «$linea»; usa nombre = \"valor\"" }
+        let p = std.text.split_once(linea, "=") catch { NotFound { .. } => fail mal }
+        let nombre = p.before.trim().clone()
+        let resto = p.after.trim().clone()
+        if !resto.starts_with("\"") { fail mal }
+        let dentro = resto[1..].clone()
+        let v = std.text.split_once(dentro, "\"") catch { NotFound { .. } => fail mal }
+        let cola = v.after.trim()
+        if v.before.contains("\\") || !(cola.is_empty() || cola.starts_with("#")) { fail mal }
+        let valor = v.before.clone()
+        match nombre {
+            "servidor" => {
+                while valor.ends_with("/") { valor = valor[0..valor.len() - 1].clone() }
+                if !valor.starts_with("https://") && !es_local(valor) { fail Falla { causa: "toma.toml: servidor debe empezar por https://" } }
+                c.servidor = valor
+            }
+            "espacio" => c.espacio = valor
+            "audio" => {
+                let .Some(a) = Audio.leer(valor) else { fail Falla { causa: "toma.toml: audio debe ser micro, pc, ambos o nada" } }
+                c.audio = a
+            }
+            "camara" => c.camara = valor
+            "clave" => c.clave = valor
+            "agente" => c.agente = valor
+            "modelo" => c.modelo = valor
+            _ => fail Falla { causa: "toma.toml: no conozco «$nombre»" }
+        }
+    }
+    if c.servidor.is_empty() { fail Falla { causa: "falta servidor en toma.toml" } }
+    c
+}
+
+pub struct Rutas { config: str, estado: str, videos: str, control: str }
+
+pub fn Rutas.del_entorno() -> Rutas needs { std.sys.Env } {
+    let casa = std.sys.Env.var("HOME") ?? "/"
+    let estado = std.path.join(std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "$casa/.local/state", "toma")
+    Rutas {
+        config: std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$casa/.config", "toma/toma.toml"),
+        videos: "$casa/Videos/toma",
+        control: std.path.join(std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? estado, "toma.sock"),
+        estado: estado,
+    }
+}
+
+priv fn cargar_config(r: Rutas) -> Config needs { std.sys.Fs } fails { Falla } {
+    let texto = std.sys.Fs.read_text(r.config) catch { _ => fail Falla { causa: "no se pudo leer ${r.config}: pon ahí servidor = \"https://…\"" } }
+    leer_config(texto)?
+}
+
+/// Con quién se habla. La clave se pide la primera vez que hace falta y no sale de aquí.
+pub struct Cuenta { servidor: str, agente: str, referencia: str, clave: str }
+
+pub fn Cuenta.nueva(c: Config) -> Cuenta needs { std.sys.Env } {
+    Cuenta { servidor: c.servidor.clone(), agente: c.agente.clone(), referencia: c.clave.clone(), clave: std.sys.Env.var("TOMA_CLAVE") ?? "" }
+}
+
+/// `muster secret exec` da la clave a un `printenv` y se lee de su salida: nunca va en argumentos.
+pub fn Cuenta.abrir(mut c: Cuenta) needs { std.sys.Process } fails { SinRed } {
+    if !c.clave.is_empty() { return }
+    let salida = correr(["muster", "secret", "exec", "--agent", c.agente.clone(), "--env", "TOMA_CLAVE=${c.referencia}", "--", "printenv", "TOMA_CLAVE"], 60) ?? ""
+    c.clave = salida.trim()
+    if c.clave.is_empty() { fail SinRed { causa: "Muster no dio la clave ${c.referencia}" } }
+}
+
+pub fn Cuenta.pedir(mut c: Cuenta, metodo: str, ruta: str, cabeceras: Vec<str>, cuerpo: Cuerpo, limite_s: u64) -> Respuesta
+    needs { std.sys.Process, Http } fails { SinRed } {
+    c.abrir()?
+    Http.enviar(Peticion {
+        metodo: metodo.clone(), url: "${c.servidor}$ruta", clave: c.clave.clone(),
+        cabeceras: cabeceras.clone(), cuerpo: cuerpo.clone(), limite_s: limite_s,
+    })?
+}
