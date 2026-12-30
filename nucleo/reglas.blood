@@ -13,8 +13,8 @@ pub const CODIGO_S: i64 = 600
 pub const CODIGO_FALLOS: u64 = 5
 pub const CODIGOS_HORA: u64 = 5
 pub const ENVIOS_DIA: u64 = 90
-/// Lo que pueden gastar los avisos: el resto queda para que los invitados reciban su código.
-pub const AVISOS_DIA: u64 = 60
+/// La mitad: así cada invitado de hoy puede recibir también su código hoy.
+pub const AVISOS_DIA: u64 = 45
 
 const LETRAS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 

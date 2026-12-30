@@ -45,6 +45,25 @@ pub fn pagina_insertar(v: Vista, base: str) -> str {
 }
 
 /// Pide la clave en `/{id}` y en `/{id}/insertar`. Solo recibe el id, así no puede contar nada más.
+/// Dentro de otra web el navegador no guarda el pase: se abre aparte.
+pub fn pagina_privado(id: str) -> str {
+    let cuerpo = html"""
+        <main class="hoja">
+        ${icono("candado")}
+        <h1>Este video es privado</h1>
+        <p>Ábrelo en su propia página para entrar.</p>
+        <p><a class="boton principal" href="/$id" target="_blank" rel="noopener">Abrir el video</a></p>
+        </main>
+        """
+    documento(Cabeza {
+        titulo: "Video privado",
+        clase: "pagina-hoja",
+        vista_previa: html"""
+        <meta property="og:title" content="Video privado">
+        """,
+    }, cuerpo)
+}
+
 pub fn pagina_clave(id: str) -> str {
     let cuerpo = html"""
         <main class="hoja">

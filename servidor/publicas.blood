@@ -21,7 +21,8 @@ priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs
     }
     let .Some(quien) = trae_pase(c, req, v.id, puerta)? else {
         let invitados = puerta is .Invitados
-        if ruta is .Pagina | .Insertar { return pagina_html(200, if invitados { paginas.pagina_invitados(v.id) } else { paginas.pagina_clave(v.id) }) }
+        if ruta is .Insertar { return pagina_html(200, paginas.pagina_privado(v.id)) }
+        if ruta is .Pagina { return pagina_html(200, if invitados { paginas.pagina_invitados(v.id) } else { paginas.pagina_clave(v.id) }) }
         fail Negado { estado: 401, texto: if invitados { "Este video es solo para invitados." } else { "Este video tiene clave." } }
     }
     if quien != ALGUIEN && ruta is .Pagina | .Insertar && req.method() is .Get { let _ = base.ver_invitado(v.id, quien, 0, ahora())? }

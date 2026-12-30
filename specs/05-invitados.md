@@ -33,11 +33,11 @@ En `GET /api/videos` el acceso viaja como `acceso`, y también `con_clave` para 
 ## Reglas
 
 - El correo se guarda sin espacios y en minúsculas. Vale una sola dirección con letras sin tilde, cifras y `._%+-`, y un dominio con punto.
-- El código vale 10 minutos, una sola vez, y muere tras 5 fallos. Pedir otro anula el anterior. Se guarda su huella, no el código.
+- El código vale 10 minutos, una sola vez, y muere tras 5 fallos. Recibir otro anula el anterior; pedirlo cuando ya no quedan, no. Se guarda su huella, no el código.
 - Como mucho 5 códigos por hora y correo en cada video. Pasado el límite se sigue contestando 204, no se envía nada y el último código sigue valiendo: insistir con el correo de otro no se lo quita.
 - Pedir un código solo lo apunta; se hace en la vuelta siguiente del servidor. Así tarda lo mismo esté o no en la lista. Un código fallido también hace el mismo trabajo en los dos casos.
 - Los fallos se cuentan por invitación, no por video: nadie deja fuera a los demás.
-- Como mucho 90 mensajes en 24 horas. Los avisos solo pueden salir mientras el total no llegue a 60: el resto queda para códigos. Se cuentan en la base al dejarlos en la bandeja. La dueña ve el motivo si sus avisos no caben; el extraño, no.
+- Como mucho 90 mensajes en 24 horas. Los avisos solo pueden salir mientras el total no llegue a 45: así cada invitado de hoy puede recibir también su código hoy. Se cuentan en la base al dejarlos en la bandeja. La dueña ve el motivo si sus avisos no caben; el extraño, no.
 - La cookie queda ligada al video y a esa invitación: quitar a alguien, o volver a invitarlo, la anula. Caduca a los 30 días también en el servidor.
 - Las visitas de un invitado se apuntan a su nombre: cuándo entró por última vez y hasta dónde vio. Solo lo ve la dueña.
 - El mensaje del código no lleva el título. El de invitación sí.

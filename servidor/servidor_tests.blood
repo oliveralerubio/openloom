@@ -141,7 +141,8 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
             for mala in ["", ajena.clone(), "Cookie: openloom=", DUENA, CADDY] {
                 let r = http.call(f.1.metodo, ruta, mala)
                 if f.1.ruta is .Pagina | .Insertar {
-                    assert dicho(r).contains("Este video tiene clave") && !dicho(r).contains("Reunión")
+                    let aviso = if f.1.ruta is .Insertar { "Este video es privado" } else { "Este video tiene clave" }
+                    assert dicho(r).contains(aviso) && !dicho(r).contains("Reunión")
                 } else {
                     assert r.status == 401 && !dicho(r).contains("listo")
                 }

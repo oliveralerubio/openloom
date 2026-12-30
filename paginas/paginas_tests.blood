@@ -72,7 +72,7 @@ test "ningún texto de fuera se convierte en etiquetas" {
 
 test "ninguna página necesita permisos que la CSP niega" {
     let paginas_todas: Vec<str> = [
-        pagina_video(una_vista(un_video()), BASE), pagina_insertar(una_vista(un_video()), BASE), pagina_clave(ID), pagina_invitados(ID), pagina_no_existe(),
+        pagina_video(una_vista(un_video()), BASE), pagina_insertar(una_vista(un_video()), BASE), pagina_clave(ID), pagina_invitados(ID), pagina_privado(ID), pagina_no_existe(),
         pagina_biblioteca(un_estante([un_video()]), BASE, AHORA), pagina_ajustes(una_ficha(un_video()), BASE, AHORA),
     ]
     for p in paginas_todas {

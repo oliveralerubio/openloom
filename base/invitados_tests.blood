@@ -104,8 +104,8 @@ test "los avisos dejan sitio para los códigos y el día tiene un tope" {
         let _ = con_invitados(["i$i@example.com" for i in 0..50])?
         for _ in 0..nucleo.AVISOS_DIA { assert apuntar_aviso(HOY)? }
         assert !apuntar_aviso(HOY)?
-        for i in 0..30 { assert poner_codigo(A, "i$i@example.com", "h", HOY)? }
-        assert !poner_codigo(A, "i40@example.com", "h", HOY)?
+        for i in 0..45 { assert poner_codigo(A, "i$i@example.com", "h", HOY)? }
+        assert !poner_codigo(A, "i46@example.com", "h", HOY)?
         assert !apuntar_aviso(HOY + 86_399)?
         assert apuntar_aviso(HOY + 86_400)?
     }

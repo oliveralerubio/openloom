@@ -63,9 +63,8 @@ darCodigo.addEventListener("submit", (e) => {
 $("[data-otro=correo]").addEventListener("click", () => pasar(pedirCodigo));
 $("[data-otro=codigo]").addEventListener("click", () => {
   enviar(darCodigo, { correo: correo.value }, "codigo", () => {
-    codigo.value = "";
     codigo.focus();
-    avisar("Si está en la lista, va otro código. El anterior ya no vale.");
+    avisar("Usa el último código que te llegue. Si no llega otro en un minuto, prueba el que ya tenías.");
   });
 });
 "##

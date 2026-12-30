@@ -7,7 +7,7 @@
 | Ruta | Qué hace |
 |---|---|
 | `GET /{id}` | Página del video. Con clave, pide la clave. `?t=83` empieza ahí |
-| `GET /{id}/insertar` | Solo el reproductor, para poner en otra página |
+| `GET /{id}/insertar` | Solo el reproductor, para poner en otra página. Si el video pide clave o invitación, un botón que lo abre aparte |
 | `POST /{id}/clave` | `{clave}`. 204 y cookie, o 403. Máximo 10 intentos por hora y video |
 | `GET /{id}/video` | MP4 por rangos; cada respuesta trae como mucho 1 MB. `?descargar=1` lo entrega entero como archivo |
 | `GET /{id}/miniatura` | JPEG |

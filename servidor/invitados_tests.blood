@@ -55,7 +55,8 @@ priv fn cerrado_con(id: str, cabecera: str) -> bool needs { http.App } {
         let r = if f.1.ruta is .Entrar { http.call(.Post, ruta, cabecera, "{\"correo\":\"$ANA\",\"codigo\":\"000000\"}") } else { http.call(f.1.metodo, ruta, cabecera) }
         if f.1.ruta is .Pagina | .Insertar {
             let p = dicho(r)
-            if !p.contains("solo para invitados") || p.contains("Reunión") || p.contains("miniatura") || p.contains("example.com/") { return false }
+            let aviso = if f.1.ruta is .Insertar { "Este video es privado" } else { "solo para invitados" }
+            if !p.contains(aviso) || p.contains("Reunión") || p.contains("miniatura") || p.contains("example.com/") { return false }
         } else {
             if r.status != (if f.1.ruta is .Entrar { 403u16 } else { 401 }) || dicho(r).contains("listo") { return false }
         }
@@ -285,4 +286,16 @@ test "la clave y el mensaje no se salen de sus comillas" {
     assert s.lines().len() == 12
     assert s.contains("url = \"https://api.resend.com/emails\"\n") && s.contains("Idempotency-Key: abc\"")
     assert s.contains("header = \"Authorization: Bearer re_x\"\n") && s.contains("\\\"to\\\":[\\\"ana@example.com\\\"]")
+}
+
+test "metido en otra web, un video privado se abre aparte y no pide nada ahí" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_listo()?
+        assert pc(.Patch, "/api/videos/$id", "{\"solo_invitados\":true}").status == 204
+        let r = http.call(.Get, "/$id/insertar")
+        let p = dicho(r)
+        assert r.status == 200 && p.contains("href=\"/$id\"") && !p.contains("<input") && !p.contains("Reunión")
+        assert dicho(http.call(.Get, "/$id")).contains("<input")
+        assert !p.contains("<video")
+    }
 }
