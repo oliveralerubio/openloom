@@ -1,5 +1,65 @@
 # toma
 
-Graba un pedazo de pantalla contigo hablando y, al parar, ya tienes el enlace copiado. Un Loom propio para Omarchy, alojado en tu servidor.
+Graba un pedazo de pantalla contigo hablando y, al parar, ya tienes el enlace copiado. Un Loom propio para Linux, alojado en tu servidor, sin cuentas ni telemetría.
 
-Escrito en [Blood](https://github.com/anomalyco/blood), con la burbuja de la cámara en Rust. Los specs están en [`specs/`](specs/).
+![La página de un video, con su texto, capítulos y comentarios](docs/video.png)
+
+- **Al grabar:** pedazo, ventana, pantalla o solo cámara. Tu cámara sale en un círculo que se mueve. Hay cuenta atrás, pausa, reinicio y dibujo sobre la pantalla. Sube mientras grabas y, si se corta la red, sigue donde iba.
+- **Al ver:** velocidad, subtítulos, texto que lleva a cada momento, capítulos, resumen, comentarios y reacciones. Quien mira no necesita cuenta.
+- **En tu biblioteca:** búsqueda dentro de lo dicho, espacios, recorte, contraseña, caducidad y visitas.
+
+La transcripción y el resumen se hacen en tu PC con modelos locales. Si no los tienes, todo lo demás funciona igual.
+
+## Estado
+
+Es nuevo y está hecho para una sola persona dueña. El servidor, las páginas y la orden del PC están en [Blood](https://github.com/anomalyco/blood) 0.0.28, un lenguaje en pre-alfa; la cámara y los controles, en Rust. El cifrado y la contraseña de la biblioteca los pone Caddy, no Blood. No expongas el puerto del servidor sin un proxy delante.
+
+## Qué necesita
+
+| Dónde | Qué |
+|---|---|
+| PC | [Omarchy](https://omarchy.org) (Hyprland), `gpu-screen-recorder`, `gtk4-layer-shell`, `libjpeg-turbo`, `ffmpeg`, `curl`, `jq` |
+| PC, opcional | `voxtype` para transcribir y Ollama para título, resumen y capítulos |
+| Para compilar | Docker, Rust, Clang y Blood 0.0.28 en `~/.blood` |
+| Servidor | Linux x86-64 con systemd, glibc 2.38 o más nueva, `ffmpeg`, `python3`, `curl` y Caddy 2.10 |
+
+## Instalar
+
+1. **La clave**, la misma para el servidor y el PC:
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+2. **El servidor.** Crea en él `/etc/toma/servidor.env`, de root y con permisos 600:
+
+   ```
+   TOMA_CLAVE=la-clave
+   TOMA_ORIGEN=https://videos.example.com
+   ```
+
+   Y desde el PC, con acceso SSH como root:
+
+   ```sh
+   ./construir servidor && ./instalar servidor MI_SERVIDOR
+   ```
+
+3. **Caddy.** Añade [`despliegue/Caddyfile`](despliegue/Caddyfile) y [`despliegue/Caddyfile.global`](despliegue/Caddyfile.global) a tu configuración; sus comentarios dicen qué cambiar.
+
+4. **El PC:**
+
+   ```sh
+   ./construir pc && ./instalar pc https://videos.example.com
+   ```
+
+   `toma` toma la clave de la variable `TOMA_CLAVE` o, si no está, de [Muster](https://github.com/oliveralerubio/muster) (`native://toma/TOMA_CLAVE`).
+
+`Super + Alt + R` graba y para, `Super + Alt + Shift + R` pausa y `Super + Alt + D` dibuja. `toma --help` muestra el resto. `./instalar quitar-pc` lo quita sin borrar tus grabaciones.
+
+## Cómo está hecho
+
+Los [specs](specs/) explican qué hace, sus piezas, sus permisos y sus límites. `./construir prueba` corre todas las comprobaciones.
+
+## Licencia
+
+[MIT](LICENSE)

@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -10,45 +11,40 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
-# Solo pruebas. Desplegar es «./instalar servidor personal» desde el PC: en el VPS, el usuario del CI
-# no tiene permiso para instalar este servicio.
+# Siempre en máquinas de GitHub: el repo es público y un PR ajeno no debe correr en las de nadie.
 jobs:
   blood:
     name: Blood, servidor y guiones
-    runs-on: ci-docker
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     env:
       BLOOD_CC: clang-18
     steps:
       - uses: actions/checkout@v4
-      # Lo que ya traiga la imagen runner-ci no se baja.
+        with:
+          persist-credentials: false
       - name: Herramientas
         run: |
-          if ! command -v clang-18 || ! command -v shellcheck; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends clang-18 lld-18 binutils shellcheck
-          fi
-          if [ ! -x ~/.blood/toolchains/v0.0.28/blood ]; then
-            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" \
-              https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
-            sh "$RUNNER_TEMP/blood.sh" --version 0.0.28
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-18 lld-18 binutils shellcheck
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" \
+            https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+          sh "$RUNNER_TEMP/blood.sh" --version 0.0.28
       - run: ./construir prueba blood
       - run: ./construir servidor
       - run: shellcheck construir instalar despliegue/servidor/instalar.sh
 
-  # En ci-host: Ubuntu 24.04 no tiene gtk4-layer-shell ni libjpeg-turbo 3.
+  # En Arch: Ubuntu 24.04 no tiene gtk4-layer-shell ni libjpeg-turbo 3.
   burbuja:
     name: Burbuja
-    runs-on: ci-host
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 25
     steps:
+      - run: pacman -Syu --noconfirm --needed git clang gtk4 gtk4-layer-shell libjpeg-turbo pkgconf cmake rust
       - uses: actions/checkout@v4
-      # El Rust del equipo, y el sccache y el mold que pide su configuración de cargo.
-      - run: |
-          casa=$(getent passwd "$(id -u)" | cut -d: -f6)
-          printf '%s\n' "$casa/.local/share/mise/shims" "$casa/.cargo/bin" >> "$GITHUB_PATH"
-          echo "RUSTUP_HOME=$casa/.rustup" >> "$GITHUB_ENV"
+        with:
+          persist-credentials: false
       - run: ./construir prueba burbuja

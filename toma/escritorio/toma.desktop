@@ -11,4 +11,4 @@ Actions=biblioteca;
 
 [Desktop Action biblioteca]
 Name=Abrir la biblioteca
-Exec=xdg-open https://videos.oliverarubio.com/biblioteca
+Exec=xdg-open @SERVIDOR@/biblioteca

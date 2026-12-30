@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ./instalar servidor HOST   instala o actualiza el servicio en HOST por SSH, como root
-# ./instalar pc              instala o actualiza toma, burbuja, el timer, el lanzador y los atajos
+# ./instalar pc [https://…]  instala o actualiza toma, burbuja, el timer, el lanzador y los atajos
 # ./instalar quitar-pc       quita lo anterior; conserva grabaciones, configuración y lo que falte por subir
 # Repetirlo da lo mismo. Antes hay que correr ./construir servidor o ./construir pc.
 set -euo pipefail
@@ -64,19 +64,21 @@ atajos_libres() {
 }
 
 pc() {
-  local p u
+  local p u url="${1:-}" toml="$conf/toma/toma.toml"
+  [ -n "$url" ] || url=$(sed -n 's/^servidor *= *"\(.*\)".*/\1/p' "$toml" 2>/dev/null || true)
+  [[ "$url" =~ ^https?://[A-Za-z0-9.:-]+$ ]] || { echo "Di dónde está tu servidor: ./instalar pc https://videos.example.com" >&2; exit 2; }
   for p in toma burbuja; do [ -x "destino/$p" ] || falta "$p" pc; done
   destino/toma --help >/dev/null
   atajos_libres
   for p in toma burbuja; do poner "destino/$p" "$bin/$p" 755; done
-  [ -e "$conf/toma/toma.toml" ] || poner toma/escritorio/toma.toml "$conf/toma/toma.toml" 600
+  [ -e "$toml" ] || { poner toma/escritorio/toma.toml "$toml" 600; sed -i "s|@SERVIDOR@|$url|" "$toml"; }
   for u in service timer; do poner "toma/escritorio/toma-sincronizar.$u" "$unidades/toma-sincronizar.$u" 644; done
   poner toma/escritorio/toma.desktop "$lanzador" 644
-  sed -i "s|@CASA@|$HOME|" "$lanzador"
+  sed -i -e "s|@CASA@|$HOME|" -e "s|@SERVIDOR@|$url|" "$lanzador"
   cambiar_atajos toma/escritorio/bindings.lua
   systemctl --user daemon-reload
   systemctl --user enable -q --now toma-sincronizar.timer
-  for p in gpu-screen-recorder omarchy-capture-region wl-copy curl muster; do
+  for p in gpu-screen-recorder omarchy-capture-region wl-copy curl; do
     command -v "$p" >/dev/null || echo "Aviso: falta $p" >&2
   done
   echo "Instalado. Super+Alt+R graba y para."
@@ -93,6 +95,7 @@ quitar_pc() {
 case "${1:-} $#" in
 "servidor 2") servidor "$2" ;;
 "pc 1") pc ;;
+"pc 2") pc "$2" ;;
 "quitar-pc 1") quitar_pc ;;
 *) uso ;;
 esac

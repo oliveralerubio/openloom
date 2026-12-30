@@ -1,8 +1,8 @@
-# toma. Va al final del Caddyfile del VPS (Caddy 2.10, red del equipo), y Caddyfile.global dentro de su
+# toma. Con tu dominio, va al final del Caddyfile del servidor (Caddy 2.10, red del equipo), y Caddyfile.global dentro de su
 # bloque global. Se activa con «caddy reload», sin reiniciar el proxy ni tocar su entorno. Antes:
 #   CONTRASENA_HASH    se cambia al pegarlo por el bcrypt de la contraseña del navegador (caddy hash-password)
 #   /data/toma/clave   en el volumen de Caddy, 0600: la TOMA_CLAVE de /etc/toma/servidor.env
-videos.oliverarubio.com {
+videos.example.com {
 	# Un tramo son 8 MiB; lo que manda quien mira, poca cosa.
 	@grande path /api/*
 	request_body @grande {
@@ -24,7 +24,7 @@ videos.oliverarubio.com {
 		}
 		handle @duena {
 			basic_auth {
-				oliver CONTRASENA_HASH
+				duena CONTRASENA_HASH
 			}
 			request_header -Authorization
 			request_header X-Toma-Clave {file./data/toma/clave}

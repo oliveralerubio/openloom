@@ -10,8 +10,7 @@ User=toma
 Group=toma
 Environment=TOMA_PUERTO=18120
 Environment=TOMA_DATOS=/var/lib/toma
-Environment=TOMA_ORIGEN=https://videos.oliverarubio.com
-# Solo la clave. La escribe una persona una vez; instalar nunca la toca.
+# TOMA_CLAVE y TOMA_ORIGEN. Lo escribe una persona una vez; instalar nunca la toca.
 EnvironmentFile=/etc/toma/servidor.env
 ExecStart=/usr/local/lib/toma/actual/toma-servidor
 WorkingDirectory=/var/lib/toma

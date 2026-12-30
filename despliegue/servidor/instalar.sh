@@ -14,9 +14,10 @@ for p in python3 ffmpeg ffprobe curl ss; do
   command -v "$p" >/dev/null || { echo "Falta $p en el servidor" >&2; exit 1; }
 done
 conf=/etc/toma/servidor.env
-[ -f "$conf" ] || { echo "Falta $conf con una línea TOMA_CLAVE=… (dueño root, permisos 600). No se cambió nada" >&2; exit 1; }
+[ -f "$conf" ] || { echo "Falta $conf con TOMA_CLAVE=… y TOMA_ORIGEN=https://… (dueño root, permisos 600). No se cambió nada" >&2; exit 1; }
 [ "$(stat -c '%U %a' "$conf")" = "root 600" ] || { echo "$conf debe ser de root con permisos 600. No se cambió nada" >&2; exit 1; }
 grep -qE '^TOMA_CLAVE=.{32,}$' "$conf" || { echo "$conf no tiene una TOMA_CLAVE de 32 caracteres o más. No se cambió nada" >&2; exit 1; }
+grep -qE '^TOMA_ORIGEN=https://[^/ ]+$' "$conf" || { echo "$conf no tiene TOMA_ORIGEN=https://tu-dominio, sin barra final. No se cambió nada" >&2; exit 1; }
 
 ensayo=/run/systemd/system/toma-ensayo.service
 quitar_ensayo() { systemctl stop toma-ensayo 2>/dev/null || true; rm -f "$ensayo"; systemctl daemon-reload; systemctl reset-failed toma-ensayo 2>/dev/null || true; }
@@ -40,6 +41,7 @@ trap quitar_ensayo EXIT
 sed -e "s|$raiz/actual/|$raiz/.llega/|" \
   -e "s|^Environment=TOMA_PUERTO=.*|Environment=TOMA_PUERTO=$puerto_ensayo|" \
   -e 's|^EnvironmentFile=.*|Environment=TOMA_CLAVE=esta-clave-solo-vale-durante-el-ensayo|' \
+  -e '/^EnvironmentFile\|^Environment=TOMA_CLAVE/a Environment=TOMA_ORIGEN=https://ensayo.example' \
   -e 's|/var/lib/toma|/run/toma-ensayo|' -e 's|^StateDirectory=toma$|RuntimeDirectory=toma-ensayo|' \
   -e 's|^StateDirectoryMode|RuntimeDirectoryMode|' -e 's|^Restart=.*|Restart=no|' \
   toma-servidor.service > "$ensayo"
