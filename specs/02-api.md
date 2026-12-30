@@ -26,7 +26,7 @@
 | `GET /biblioteca` | `?espacio=`, `?buscar=` |
 | `GET /biblioteca/{id}` | Ajustes, visitas, comentarios y recorte |
 | `POST /api/videos` | `{titulo, espacio}` → `{id, enlace}`. 507 si no cabe |
-| `PATCH /api/videos/{id}/crudo` | Tramo binario con `Toma-Posicion: N`. 204 con la nueva posición, o 409 con la que vale |
+| `PATCH /api/videos/{id}/crudo` | Tramo binario con `Toma-Posicion: N`. 204 con la nueva posición, o 409 con la que vale, ambas en `Toma-Posicion` |
 | `GET /api/videos/{id}/crudo` | `Toma-Posicion` actual, sin cuerpo |
 | `POST /api/videos/{id}/cerrar` | `{bytes}`. 202 si coincide, 409 si falta algo. Repetirla no hace nada |
 | `GET /api/videos` | Lista, con los mismos filtros |
@@ -34,9 +34,11 @@
 | `POST /api/videos/{id}/clave` | Genera una clave y la devuelve una sola vez |
 | `DELETE /api/videos/{id}/clave` | La quita |
 | `PUT /api/videos/{id}/texto` | `{frases, capitulos, resumen, titulo_sugerido}` |
-| `POST /api/videos/{id}/recortar` | `{desde, hasta}` en segundos. Mueve también frases, capítulos y comentarios |
+| `POST /api/videos/{id}/recortar` | `{desde, hasta}` en segundos. Mueve también frases, capítulos, comentarios, reacciones y visitas. `hasta` puede pasar del final hasta 1 s |
 | `DELETE /api/videos/{id}` | Borra fila y archivos |
 | `DELETE /api/comentarios/{n}` | Borra uno |
+
+Las páginas de la biblioteca dan la cookie de los videos con clave, para que la dueña los vea sin escribirla. La página para insertar es la única que otra web puede mostrar dentro. Los archivos estáticos llevan `ETag` y `no-cache`.
 
 `titulo_sugerido` solo se aplica si nadie cambió el título.
 

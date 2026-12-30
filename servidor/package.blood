@@ -6,6 +6,8 @@ Package {
         Dep { name: "nucleo", source: .Workspace, caps: [] }
         Dep { name: "base", source: .Workspace, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "paginas", source: .Workspace, caps: [] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }
