@@ -1,0 +1,124 @@
+namespace toma
+
+const CASA: Rutas = Rutas { config: "/casa/toma.toml", estado: "/casa/estado", videos: "/casa/videos", control: "/casa/toma.sock" }
+
+/// Un servidor que guarda en `/srv`. El id repite la primera letra del título, y al video cuyo
+/// título empieza por «l» no le cabe ningún tramo.
+priv layer Http.Falso: Http needs { std.sys.Fs } {
+    fn enviar(p: Peticion) -> Respuesta fails { SinRed } {
+        contestar(p) catch { std.sys.IoError { .. } => fail SinRed { causa: "la prueba no pudo leer o escribir" } }
+    }
+}
+
+priv fn contestar(p: Peticion) -> Respuesta needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pedidos = (largo_real("/srv/pedidos")? ?? 0) + 1
+    std.sys.Fs.write("/srv/pedidos", Vec.filled<u8>(pedidos, 0))?
+    // Quien no se rinde nunca haría eterna la prueba.
+    assert pedidos < 100
+    if p.metodo == "POST" && p.url.ends_with("/api/videos") {
+        let .Json(texto) = p.cuerpo else { return Respuesta { estado: 400 } }
+        let .Ok(n) = try std.json.decode<nucleo.Nuevo>(texto) else { return Respuesta { estado: 400 } }
+        let id = std.text.join([n.titulo[0..1].clone() for _ in 0..nucleo.ID_LARGO], "")
+        std.sys.Fs.write("/srv/$id", [])?
+        return Respuesta { estado: 201, cuerpo: "{\"id\":\"$id\",\"enlace\":\"https://x/$id\"}" }
+    }
+    let partes = p.url.split("/")
+    let id = partes[5].clone()
+    let .Some(tengo) = largo_real("/srv/$id")? else { return Respuesta { estado: 404 } }
+    match p.metodo {
+        "GET" => Respuesta { estado: 204, posicion: .Some(tengo) }
+        "PATCH" => {
+            let .Archivo(ruta) = p.cuerpo else { return Respuesta { estado: 400 } }
+            if id.starts_with("l") { return Respuesta { estado: 507, cuerpo: "{\"error\":\"No cabe\"}" } }
+            let todo = std.sys.Fs.read("/srv/$id")?
+            for b in std.sys.Fs.read(ruta)? { todo.push(b) }
+            let n = todo.len()
+            std.sys.Fs.write("/srv/$id", todo)?
+            Respuesta { estado: 204, posicion: .Some(n) }
+        }
+        "POST" => {
+            std.sys.Fs.write("/srv/$id.cerrado", [])?
+            Respuesta { estado: 202 }
+        }
+        _ => {
+            std.sys.Fs.remove("/srv/$id")?
+            Respuesta { estado: 204 }
+        }
+    }
+}
+
+priv fn largo_real(ruta: str) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(ruta)? { .Some(std.sys.Fs.stat(ruta)?.len) } else { .None }
+}
+
+priv layer Equipo = { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, Http.Falso }
+
+priv fn preparar_equipo() needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    std.sys.Env.Test.set("TOMA_CLAVE", "prueba")
+    for d in ["/casa/videos", "/srv", "/disco"] { std.sys.Fs.make_dir_all(d)? }
+}
+
+/// Una grabación por subir. Su archivo no se crea.
+priv fn por_subir(titulo: str, archivo: str, fase: Fase) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    crear_carpeta(CASA.estado, titulo, Ficha { archivo: archivo.clone(), titulo: titulo.clone(), espacio: "personal", fase, enlace_dado: true })?
+}
+
+priv fn sincronizar_todo() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, Http } fails { std.sys.IoError } {
+    sincronizar(CASA, Config { servidor: "https://x" })?
+}
+
+test "una grabación que no cabe se rinde y no frena a la siguiente" {
+    provide { Equipo } {
+        preparar_equipo()?
+        for titulo in ["llena", "siguiente"] {
+            std.sys.write_text("/casa/videos/$titulo.mp4", "abc")?
+            let _ = por_subir(titulo, "/casa/videos/$titulo.mp4", .Grabada)?
+        }
+        assert sincronizar_todo()? == 1
+        assert std.sys.Fs.exists("/casa/estado/llena")? && !std.sys.Fs.exists("/casa/estado/siguiente")?
+        assert std.sys.Fs.read_text("/srv/ssssssssssssssssssssss")? == "abc"
+        assert std.sys.Fs.exists("/srv/ssssssssssssssssssssss.cerrado")?
+    }
+}
+
+test "un archivo que no se puede leer espera a que vuelva y no cierra lo subido a medias" {
+    provide { Equipo } {
+        preparar_equipo()?
+        let dir = por_subir("externo", "/disco/externo.mp4", .Grabada)?
+        let id = "eeeeeeeeeeeeeeeeeeeeee"
+        std.sys.write_text("/srv/$id", "ab")?
+        guardar_subida(dir, Subida { id: id.clone(), enlace: "https://x/$id", ..Subida.nueva() })?
+        assert sincronizar_todo()? == 1
+        assert std.sys.Fs.exists(dir)? && !std.sys.Fs.exists("/srv/$id.cerrado")?
+        std.sys.write_text("/disco/externo.mp4", "abcdef")?
+        assert sincronizar_todo()? == 0
+        assert std.sys.Fs.read_text("/srv/$id")? == "abcdef" && std.sys.Fs.exists("/srv/$id.cerrado")?
+        assert !std.sys.Fs.exists(dir)?
+    }
+}
+
+test "lo descartado se borra del servidor aunque su archivo ya no esté" {
+    provide { Equipo } {
+        preparar_equipo()?
+        let dir = por_subir("fuera", "/casa/videos/fuera.mp4", .Descartada)?
+        let id = "ffffffffffffffffffffff"
+        std.sys.write_text("/srv/$id", "ab")?
+        guardar_subida(dir, Subida { id: id.clone(), enlace: "https://x/$id", ..Subida.nueva() })?
+        assert sincronizar_todo()? == 0
+        assert !std.sys.Fs.exists("/srv/$id")? && !std.sys.Fs.exists(dir)?
+    }
+}
+
+test "una grabación a medias se rescata, y si su disco no está, espera" {
+    provide { Equipo } {
+        preparar_equipo()?
+        let sin_disco = por_subir("ausente", "/otro/ausente.mp4", .Grabando)?
+        let sin_empezar = por_subir("nada", "/casa/videos/nada.mp4", .Grabando)?
+        let _ = sincronizar_todo()?
+        assert std.sys.Fs.exists(sin_disco)? && !std.sys.Fs.exists(sin_empezar)?
+        std.sys.Fs.make_dir_all("/otro")?
+        std.sys.write_text("/otro/ausente.mp4", "abc")?
+        assert sincronizar_todo()? == 0
+        assert std.sys.Fs.exists("/srv/aaaaaaaaaaaaaaaaaaaaaa.cerrado")? && !std.sys.Fs.exists(sin_disco)?
+    }
+}

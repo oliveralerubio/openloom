@@ -74,7 +74,8 @@ priv fn pendientes(estado: str) -> Vec<str> needs { std.sys.Fs } {
     dirs
 }
 
-priv fn largo(ruta: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(ruta)?.len } catch { std.sys.IoError { .. } => 0 } }
+/// `None` si no se puede leer, que no es lo mismo que medir cero.
+priv fn largo(ruta: str) -> Option<u64> needs { std.sys.Fs } { try { .Some(std.sys.Fs.stat(ruta)?.len) } catch { std.sys.IoError { .. } => .None } }
 
 priv fn quitar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if (try std.sys.Fs.remove(ruta)) is .Err(e) && e.kind != .NotFound { fail e.clone() }

@@ -11,7 +11,8 @@ pub enum Final {
 
 priv const FALLO_TEXTO_MAX: u64 = 3
 
-/// Sube lo que falte. Mientras se graba no se rinde nunca; después, tras `paciencia` fallos seguidos.
+/// Sube lo que falte. Mientras se graba no se rinde nunca; después, tras `paciencia` fallos
+/// sin que el servidor acepte nada entre uno y otro.
 priv fn subir(dir: str, mut cuenta: Cuenta, paciencia: u64) -> Option<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Http } fails { Falla, std.sys.IoError } {
     let s = leer_subida(dir)?
@@ -26,8 +27,12 @@ priv fn subir(dir: str, mut cuenta: Cuenta, paciencia: u64) -> Option<str>
             continue
         }
         let antes = s.clone()
+        let avanzo = false
         let causa = match (try pedir_paso(dir, ficha, paso, s, mut cuenta)) {
-            .Ok(r) => recibir(paso, r, mut s, mut posicion)
+            .Ok(r) => {
+                avanzo = r.estado < 300 && !(paso is .Preguntar)
+                recibir(paso, r, mut s, mut posicion)
+            }
             .Err(e) => {
                 posicion = .None
                 e.causa.clone()
@@ -35,7 +40,7 @@ priv fn subir(dir: str, mut cuenta: Cuenta, paciencia: u64) -> Option<str>
         }
         if s != antes { guardar_subida(dir, s)? }
         if causa.is_empty() {
-            fallos = 0
+            if avanzo { fallos = 0 }
             // Sin esto se abriría una conexión por cada pedacito.
             if ficha.fase is .Grabando { dormir(1_000) }
             continue
@@ -60,6 +65,7 @@ priv fn pedir_paso(dir: str, f: Ficha, paso: Paso, s: Subida, mut cuenta: Cuenta
         }
         .Cerrar(bytes) => cuenta.pedir("POST", "$video/cerrar", [], .Json { texto: std.json.encode(nucleo.Cierre { bytes: bytes }) }, 60)?
         .Borrar => cuenta.pedir("DELETE", video, [], .Nada, 30)?
+        .Ilegible => fail SinRed { causa: "no se pudo leer ${f.archivo}" }
         _ => Respuesta { estado: 0 }
     }
 }
@@ -125,7 +131,14 @@ priv fn rescatar(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Falla, st
         dormir(2_000)
         if largo(f.archivo) == antes { break }
     }
-    f.fase = if largo(f.archivo) == 0 { .Descartada } else { .Grabada }
+    f.fase = match largo(f.archivo) {
+        .Some(n) => if n == 0 { .Descartada } else { .Grabada }
+        .None => {
+            // Sin archivo en su carpeta no llegó a grabarse nada. Sin carpeta falta el disco.
+            if !std.sys.Fs.exists(std.path.parent(f.archivo) ?? "/")? || std.sys.Fs.exists(f.archivo)? { fail Falla { causa: "no se pudo leer ${f.archivo}" } }
+            .Descartada
+        }
+    }
     guardar_ficha(dir, f)?
 }
 

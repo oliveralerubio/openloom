@@ -6,7 +6,6 @@ pub const VIDEO_MAX: u64 = 4_294_967_296
 pub const TOTAL_MAX: u64 = 12_884_901_888
 pub const LIBRE_MIN: u64 = 8_589_934_592
 pub const CADUCA_S: i64 = 2_592_000
-pub const ABANDONO_S: i64 = 86_400
 pub const ID_LARGO: u64 = 22
 pub const CLAVE_LARGO: u64 = 10
 
@@ -40,13 +39,18 @@ priv fn solo_letras(s: str) -> bool {
 /// Las que se ofrecen bajo el video, en este orden.
 pub fn emojis() -> Vec<str> { ["👍", "❤️", "😂", "😮", "👏", "🎉"] }
 
-/// Las frases que quedan al recortar, movidas al nuevo principio.
+/// Lo que puede tener fuera del recorte una frase que se queda.
+priv const FUERA_MAX_MS: u64 = 500
+
+/// Las frases que quedan al recortar, movidas al nuevo principio. La que se sale más de
+/// `FUERA_MAX_MS` se quita entera: su texto diría lo que se quitó.
 pub fn recortar_frases(frases: Vec<Frase>, r: Recorte) -> Vec<Frase> {
     let desde = r.desde * 1000
     let hasta = r.hasta * 1000
     let quedan: Vec<Frase> = []
     for f in frases {
-        if f.hasta_ms > desde && f.desde_ms < hasta {
+        let fuera = std.num.max(f.desde_ms, desde) - f.desde_ms + f.hasta_ms - std.num.min(f.hasta_ms, hasta)
+        if f.hasta_ms > desde && f.desde_ms < hasta && fuera <= FUERA_MAX_MS {
             quedan.push(Frase {
                 desde_ms: std.num.max(f.desde_ms, desde) - desde,
                 hasta_ms: std.num.min(f.hasta_ms, hasta) - desde,

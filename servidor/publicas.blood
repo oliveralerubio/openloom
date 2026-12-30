@@ -5,6 +5,8 @@ namespace servidor
 /// con 1 MB caben unas cien personas con la red parada en los 150 MB del servicio.
 priv const RANGO_MAX: u64 = 1_048_576
 priv const COMENTARIOS_HORA: u64 = 20
+/// Las visitas que se guardan de un video, y también las reacciones. Las demás se aceptan y no cuentan.
+priv const APUNTES_MAX: u64 = 2000
 
 priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, Intentos } fails { Negado, sql.Error, std.sys.IoError } {
     if ruta is .Salud { return http.Response.text(200, "bien\n") }
@@ -117,12 +119,16 @@ priv fn comentar(v: nucleo.Video, n: nucleo.ComentarioNuevo) -> http.Response ne
 priv fn reaccionar(v: nucleo.Video, r: nucleo.ReaccionNueva) -> http.Response needs { sql.Db } fails { Negado, sql.Error } {
     exigir_abierto(v)?
     if !nucleo.emojis().contains(r.emoji) { fail invalido("Esa reacción no está entre las que hay.") }
+    let van: u64 = 0
+    for x in base.reacciones(v.id)? { van += x.veces }
+    if van >= APUNTES_MAX { return hecho() }
     base.reaccionar(v.id, nucleo.ReaccionNueva { emoji: r.emoji.clone(), segundo: dentro(v, r.segundo) })?
     hecho()
 }
 
 priv fn visitar(v: nucleo.Video, n: nucleo.VisitaNueva) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
     if n.sesion.is_empty() || n.sesion.len() > 64 { fail invalido("Falta la sesión.") }
+    if v.visitas >= APUNTES_MAX { return hecho() }
     base.visitar(v.id, nucleo.VisitaNueva { sesion: n.sesion.clone(), segundo: dentro(v, n.segundo) }, ahora())?
     hecho()
 }

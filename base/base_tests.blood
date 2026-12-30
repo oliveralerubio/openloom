@@ -60,9 +60,9 @@ test "lo recibido, el estado y las medidas se guardan" {
         nuevo(A, "a", "personal", HOY)?
         nuevo(B, "b", "personal", HOY)?
         assert bytes_guardados()? == 0
-        recibir(A, 500, HOY)?
-        recibir(A, 900, HOY + 1)?
-        recibir(B, 100, HOY)?
+        recibir(A, 500)?
+        recibir(A, 900)?
+        recibir(B, 100)?
         assert bytes_guardados()? == 1000
         poner_estado(A, .Procesando)?
         assert video(A)?.estado == "procesando"
@@ -177,7 +177,7 @@ test "recortar mueve el texto, los comentarios, las reacciones y las visitas de 
         assert ["${c.texto}@${c.segundo}" for c in comentarios(A)?] == ["s10@0", "s11@1", "s20@10"]
         assert [r.segundo for r in reacciones(A)?] == [0, 1, 10]
         assert [v.segundo for v in visitas(A)?] == [10, 5, 0]
-        assert video(A)?.estado == "listo" && video(A)?.duracion_ms == 10_000 && video(A)?.bytes == 7
+        assert video(A)?.estado == "listo" && video(A)?.duracion_ms == 10_000 && video(A)?.bytes == 7 && video(A)?.resumen.is_empty()
         assert ids(.None, "antes")? == "b"
         assert frases(B)?.len() == 4 && comentarios(B)?.len() == 5 && [v.segundo for v in visitas(B)?] == [30, 15, 4]
     }
@@ -223,20 +223,6 @@ test "una sesión cuenta una visita y guarda lo más lejos que llegó" {
     }
 }
 
-test "abandonado es el que graba y lleva un día sin recibir nada" {
-    provide { Prueba } {
-        nuevo(A, "a", "personal", HOY)?
-        nuevo(B, "b", "personal", HOY)?
-        recibir(B, 10, HOY + 100)?
-        let hora = HOY + nucleo.ABANDONO_S
-        assert abandonados(hora - 1)?.is_empty()
-        assert abandonados(hora)? == [A]
-        assert abandonados(hora + 100)? == [A, B]
-        poner_estado(A, .Procesando)?
-        assert abandonados(hora + 100)? == [B]
-    }
-}
-
 test "borrar se lleva todo lo del video y nada de los demás" {
     provide { Prueba } {
         for id in [A, B] {
@@ -256,7 +242,7 @@ test "borrar se lleva todo lo del video y nada de los demás" {
 test "cambiar algo de un video que no existe falla sin dejar nada" {
     provide { Prueba } {
         let m = Medidas { bytes: 1, duracion_ms: 1, ancho: 1, alto: 1 }
-        assert no_existe(try poner_estado(A, .Listo)) && no_existe(try recibir(A, 1, HOY)) && no_existe(try terminar(A, m))
+        assert no_existe(try poner_estado(A, .Listo)) && no_existe(try recibir(A, 1)) && no_existe(try terminar(A, m))
         assert no_existe(try cambiar(A, sin_cambios(), HOY)) && no_existe(try poner_huella(A, .None)) && no_existe(try borrar(A))
         assert no_existe(try poner_texto(A, texto([frase(0, 1, "x")], ""))) && frases(A)?.is_empty()
         assert no_existe(try recortar(A, nucleo.Recorte { desde: 0, hasta: 1 }, m))
@@ -282,5 +268,15 @@ test "lo guardado en un archivo sigue ahí al volver a abrirlo" {
             borrar(A)?
             assert frases(A)?.is_empty() && ids(.None, "")? == "b"
         }
+    }
+}
+
+test "tras un recorte no se aplica el título sugerido" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, AlDia } {
+        crear("a", nucleo.Nuevo { titulo: "Demo", espacio: "personal" }, 0)?
+        recortar("a", nucleo.Recorte { desde: 1, hasta: 2 }, Medidas { bytes: 1, duracion_ms: 1000, ancho: 1, alto: 1 })?
+        poner_texto("a", nucleo.Texto { frases: [], capitulos: [], resumen: "", titulo_sugerido: "Lo quitado" })?
+        let .Some(v) = leer("a")? else { assert false; return }
+        assert v.titulo == "Demo"
     }
 }

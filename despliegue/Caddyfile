@@ -3,9 +3,14 @@
 #   TOMA_CLAVE_HASH  bcrypt de la contraseña del navegador (caddy hash-password)
 #   TOMA_CLAVE       la misma de /etc/toma/servidor.env
 videos.oliverarubio.com {
-	# Un tramo son 8 MiB.
-	request_body {
+	# Un tramo son 8 MiB; lo que manda quien mira, poca cosa.
+	@grande path /api/*
+	request_body @grande {
 		max_size 9MB
+	}
+	@pequeno not path /api/*
+	request_body @pequeno {
+		max_size 64KB
 	}
 
 	route {

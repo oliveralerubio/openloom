@@ -58,9 +58,23 @@ CREATE TABLE visita(
   PRIMARY KEY(video, sesion));
 "
 
+priv const VERSION_2: str = "
+ALTER TABLE video DROP COLUMN ultimo_tramo;
+ALTER TABLE video ADD COLUMN recorte_fallido INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE recorte(
+  n INTEGER PRIMARY KEY,
+  video TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+  desde INTEGER NOT NULL,
+  hasta INTEGER NOT NULL);
+CREATE INDEX recorte_video ON recorte(video, n);
+"
+
 /// Crea o actualiza las tablas. Una versión publicada no se edita: se añade otra.
 priv fn migrar() -> u64 needs { sql.Db } fails { sql.Error } {
-    sql.migrate([sql.Migration { version: 1, name: "inicio", up: VERSION_1 }])?
+    sql.migrate([
+        sql.Migration { version: 1, name: "inicio", up: VERSION_1 }
+        sql.Migration { version: 2, name: "recortes", up: VERSION_2 }
+    ])?
 }
 
 /// Pone al día las tablas de la base que tenga debajo:

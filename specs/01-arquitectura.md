@@ -31,7 +31,7 @@ La captura y la compresión las hace `gpu-screen-recorder`, en la tarjeta gráfi
 | Un archivo por video y tramos con posición | El servidor acepta un tramo solo si empieza donde termina lo que tiene. Repetir o reanudar es seguro y no hay trozos que ordenar |
 | Al cerrar, `ffmpeg -c copy +faststart` | Permite saltar a cualquier punto. No recomprime |
 | Fotograma clave cada segundo | Recortar en el servidor sin recomprimir, con un error máximo de 1 s |
-| Recortar borra de verdad | Lo quitado no queda en el servidor. El original sigue en el PC |
+| Recortar borra de verdad | Lo quitado no queda en el servidor, tampoco en el texto: el resumen se vacía y una frase con más de 0,5 s fuera se quita entera. Cada recorte se apunta y se repite sobre el texto que llegue después. El original sigue en el PC |
 | La cámara la muestra `burbuja` y se graba como parte de la pantalla | Lo que ves es lo que sale, y puedes moverla |
 | La contraseña de la dueña la pide Caddy | Su `bcrypt` está auditado; la criptografía de Blood, no |
 | TLS en Caddy | Lo mismo |
@@ -40,11 +40,12 @@ La captura y la compresión las hace `gpu-screen-recorder`, en la tarjeta gráfi
 
 ```
 Grabando ──cerrar──► Procesando ──► Listo ◄──► Procesando (recorte)
-    └── 24 h sin tramos ──► Procesando con lo que haya
 cualquiera ── borrar ──► no existe
 ```
 
-Si `ffmpeg` falla, pasa a `Fallido` y se conserva lo subido.
+Si `ffmpeg` falla, pasa a `Fallido` y se conserva lo subido. Si falla un recorte, vuelve a `Listo` entero, y los ajustes lo dicen hasta que uno salga bien.
+
+Una subida a medias espera a su PC hasta que el video caduca. Solo el PC la cierra.
 
 ## Permisos
 
@@ -70,6 +71,7 @@ Si `ffmpeg` falla, pasa a `Fallido` y se conserva lo subido.
 | Total en el servidor | 12 GB, y nunca con menos de 8 GB libres en el disco |
 | Caducidad | 30 días, salvo los marcados para conservar |
 | Comentario | 2.000 caracteres, 20 por hora y video |
+| Visitas y reacciones | 2.000 de cada una por video; las demás no se guardan |
 | Memoria | 150 MB el servidor, 400 MB contando `ffmpeg` |
 
 Si no cabe, se rechaza al empezar, no a mitad.

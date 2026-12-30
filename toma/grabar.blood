@@ -172,11 +172,11 @@ priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys
                 _ => break que
             }
         }
-        if !g.sigue() || largo(f.archivo) + 4 * nucleo.TRAMO_MAX >= nucleo.VIDEO_MAX { break .Parar }
+        if !g.sigue() || (largo(f.archivo) ?? 0) + 4 * nucleo.TRAMO_MAX >= nucleo.VIDEO_MAX { break .Parar }
     }
     let registro = g.registro.clone()
     cerrar_grabadora(move g)
-    if largo(f.archivo) == 0 {
+    if (largo(f.archivo) ?? 0) == 0 {
         f.fase = .Descartada
         guardar_ficha(dir, f)?
         return .Acaba { r: .Fallo { causa: queja(registro) } }

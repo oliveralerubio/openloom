@@ -27,7 +27,7 @@ priv fn una_ficha(move v: nucleo.Video) -> Ficha {
     let vista = una_vista(move v)
     Ficha {
         video: vista.video.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(),
-        visitas: [], con_subtitulos: true, espacios: ["personal", "trabajo"],
+        visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: ["personal", "trabajo"],
     }
 }
 
@@ -55,7 +55,7 @@ test "ningún texto de fuera se convierte en etiquetas" {
         comentarios: [nucleo.Comentario { n: 1, autor: MALO, texto: MALO, segundo: 1, creado: AHORA }],
         reacciones: [nucleo.Reaccion { emoji: MALO, segundo: 1, veces: 1 }],
     }
-    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, espacios: [MALO] }
+    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: [MALO] }
     let estante = Estante { videos: [v.clone()], espacios: [MALO], espacio: MALO, buscar: MALO }
     let vacio = Estante { videos: [], espacios: [MALO], espacio: MALO, buscar: MALO }
     let paginas_malas: Vec<str> = [

@@ -24,7 +24,7 @@
 | Ruta | Qué hace |
 |---|---|
 | `GET /biblioteca` | `?espacio=`, `?buscar=` |
-| `GET /biblioteca/{id}` | Ajustes, visitas, comentarios y recorte |
+| `GET /biblioteca/{id}` | Ajustes, visitas, comentarios y recorte. Avisa si el último recorte falló |
 | `POST /api/videos` | `{titulo, espacio}` → `{id, enlace}`. 507 si no cabe |
 | `PATCH /api/videos/{id}/crudo` | Tramo binario con `Toma-Posicion: N`. 204 con la nueva posición, o 409 con la que vale, ambas en `Toma-Posicion` |
 | `GET /api/videos/{id}/crudo` | `Toma-Posicion` actual, sin cuerpo |
@@ -33,8 +33,8 @@
 | `PATCH /api/videos/{id}` | Cualquier campo de `Cambios` |
 | `POST /api/videos/{id}/clave` | Genera una clave y la devuelve una sola vez |
 | `DELETE /api/videos/{id}/clave` | La quita |
-| `PUT /api/videos/{id}/texto` | `{frases, capitulos, resumen, titulo_sugerido}` |
-| `POST /api/videos/{id}/recortar` | `{desde, hasta}` en segundos. Mueve también frases, capítulos, comentarios, reacciones y visitas. `hasta` puede pasar del final hasta 1 s |
+| `PUT /api/videos/{id}/texto` | `{frases, capitulos, resumen, titulo_sugerido}`, con los tiempos del original. Si el video ya se recortó, se le hacen los mismos recortes y no se guarda el resumen |
+| `POST /api/videos/{id}/recortar` | `{desde, hasta}` en segundos. Mueve también frases, capítulos, comentarios, reacciones y visitas, y vacía el resumen. `hasta` puede pasar del final hasta 1 s |
 | `DELETE /api/videos/{id}` | Borra fila y archivos |
 | `DELETE /api/comentarios/{n}` | Borra uno |
 

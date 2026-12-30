@@ -25,6 +25,9 @@ priv struct FilaVideo {
 @derive(sql.Row)
 priv struct FilaFrase { desde_ms: u64, hasta_ms: u64, texto: str }
 
+@derive(sql.Row, Copy)
+priv struct FilaRecorte { desde: u64, hasta: u64 }
+
 @derive(sql.Row)
 priv struct FilaCapitulo { desde_ms: u64, titulo: str }
 

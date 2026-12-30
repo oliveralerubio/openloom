@@ -80,6 +80,7 @@ priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std
         comentarios: base.comentarios(v.id)?
         visitas: base.visitas(v.id)?
         con_subtitulos: !base.frases(v.id)?.is_empty()
+        recorte_fallido: base.recorte_fallido(v.id)?
         espacios: espacios()?
         video: v.clone()
     }
@@ -103,7 +104,7 @@ priv fn posicion(c: Config, v: nucleo.Video) -> u64 needs { std.sys.Fs } fails {
 priv fn con_posicion(move r: http.Response, n: u64) -> http.Response { r.with_added_header("Toma-Posicion", "$n") }
 
 /// Un tramo vale si empieza donde acaba el archivo. El disco también reserva la copia que hará `ffmpeg`.
-priv fn recibir(c: Config, v: nucleo.Video, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, Disco } fails { Negado, sql.Error, std.sys.IoError } {
+priv fn recibir(c: Config, v: nucleo.Video, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, Disco } fails { Negado, sql.Error, std.sys.IoError } {
     let desde = std.num.parse_u64(req.header("toma-posicion") ?? "") catch { _ => fail Negado { estado: 400, texto: "Falta la posición del tramo." } }
     let tengo = posicion(c, v)?
     if !esta(v, .Grabando) || desde != tengo {
@@ -113,7 +114,7 @@ priv fn recibir(c: Config, v: nucleo.Video, req: http.Request) -> http.Response 
     if tengo + tramo.len() > nucleo.VIDEO_MAX { fail Negado { estado: 413, texto: "El video pasa de 4 GB." } }
     if !cabe(tramo.len(), tengo + 2 * tramo.len())? { fail sin_sitio() }
     anadir(ruta(c, v.id, "subida"), tramo)?
-    base.recibir(v.id, tengo + tramo.len(), ahora())?
+    base.recibir(v.id, tengo + tramo.len())?
     con_posicion(hecho(), tengo + tramo.len())
 }
 

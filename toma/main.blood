@@ -96,7 +96,7 @@ priv fn mostrar(videos: Vec<nucleo.Video>) needs { std.sys.Stdio, std.sys.Clock 
 
 priv fn subir_archivo(r: Rutas, cfg: Config, mut cuenta: Cuenta, archivo: str, espacio: str) -> u8 needs { std.sys.Host, Http } fails { Falla, std.sys.IoError } {
     let ruta = std.sys.Fs.resolve(archivo)?
-    let tam = largo(ruta)
+    let .Some(tam) = largo(ruta) else { fail Falla { causa: "no se pudo leer «$archivo»" } }
     if tam > nucleo.VIDEO_MAX { fail Falla { causa: "pasa de 4 GB" } }
     if tam < 12 || !es_mp4(ruta)? { fail Falla { causa: "«$archivo» no es un MP4" } }
     let nombre = std.path.file_name(ruta) ?? "video"

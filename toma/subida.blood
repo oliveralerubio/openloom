@@ -8,6 +8,8 @@ pub enum Paso {
     Mandar { desde: u64, largo: u64 }
     Cerrar { bytes: u64 }
     Borrar
+    /// Queda por mandar y el archivo no se puede leer.
+    Ilegible
     /// Todavía se graba y no hay nada nuevo.
     Esperar
     Fin
@@ -21,14 +23,16 @@ pub struct Respuesta {
 }
 
 /// Lo siguiente que hay que pedir. `posicion` es la última que dijo el servidor en esta ejecución:
-/// sin ella se le pregunta antes de mandar nada. `tam` es lo que mide hoy el archivo.
-pub fn siguiente(fase: Fase, s: Subida, posicion: Option<u64>, tam: u64, tramo: u64) -> Paso {
+/// sin ella se le pregunta antes de mandar nada. `tam` es lo que mide hoy el archivo, si
+/// se puede leer.
+pub fn siguiente(fase: Fase, s: Subida, posicion: Option<u64>, tam: Option<u64>, tramo: u64) -> Paso {
     if s.perdida { return .Fin }
     if fase is .Apartada | .Descartada { return if s.id.is_empty() { .Fin } else { .Borrar } }
     if s.id.is_empty() { return .Crear }
     if s.cerrada { return .Fin }
     let .Some(en) = posicion else { return .Preguntar }
-    if en < tam { return .Mandar { desde: en, largo: std.num.min(tam - en, tramo) } }
+    let .Some(mide) = tam else { return if fase is .Grabando { .Esperar } else { .Ilegible } }
+    if en < mide { return .Mandar { desde: en, largo: std.num.min(mide - en, tramo) } }
     if fase is .Grabando { return .Esperar }
     // Tras un apagón el servidor puede tener más que el disco: se cierra con lo suyo.
     .Cerrar { bytes: en }

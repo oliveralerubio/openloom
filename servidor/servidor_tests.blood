@@ -245,7 +245,7 @@ test "si no cabe se rechaza al empezar" {
     }
     provide { Prueba, App.Toma(config()) } {
         let id = video_nuevo()?
-        base.recibir(id, nucleo.TOTAL_MAX, 0)?
+        base.recibir(id, nucleo.TOTAL_MAX)?
         assert pc(.Post, "/api/videos", "{\"titulo\":\"\",\"espacio\":\"personal\"}").status == 507
         assert tramo(id, 0, "x").status == 507
     }
@@ -278,6 +278,54 @@ test "recortar mueve lo que va por tiempo y no deja lo quitado" {
         assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == "corto"
         assert dicho(http.call(.Get, "/$id/subtitulos.vtt")) == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nqueda\n"
         assert std.sys.Fs.list("/datos/videos")?.len() == 2
+    }
+}
+
+priv const TEXTO: str = "{\"frases\":[{\"desde_ms\":1000,\"hasta_ms\":2000,\"texto\":\"secreto\"},{\"desde_ms\":6000,\"hasta_ms\":7000,\"texto\":\"primera\"},{\"desde_ms\":9000,\"hasta_ms\":10000,\"texto\":\"segunda\"}],\"capitulos\":[{\"desde_ms\":0,\"titulo\":\"Uno\"},{\"desde_ms\":8000,\"titulo\":\"Dos\"},{\"desde_ms\":30000,\"titulo\":\"Oculto\"}],\"resumen\":\"Cuenta el secreto\",\"titulo_sugerido\":\"\"}"
+
+priv fn recortar_ya(id: str, desde: u64, hasta: u64) needs { Todo } fails { sql.Error, std.sys.IoError } {
+    assert pc(.Post, "/api/videos/$id/recortar", "{\"desde\":$desde,\"hasta\":$hasta}").status == 202
+    preparar()?
+}
+
+test "el texto que llega tarde no devuelve lo recortado" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        let igual = video_listo()?
+        assert pc(.Put, "/api/videos/$igual/texto", TEXTO).status == 204
+        assert dicho(http.call(.Get, "/$igual")).contains("Cuenta el secreto")
+        for v in [id.clone(), igual.clone()] {
+            recortar_ya(v, 5, 12)?
+            recortar_ya(v, 3, 7)?
+        }
+        assert pc(.Put, "/api/videos/$id/texto", TEXTO).status == 204
+        for v in [id.clone(), igual.clone()] {
+            assert dicho(http.call(.Get, "/$v/subtitulos.vtt")) == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nsegunda\n"
+            let p = dicho(http.call(.Get, "/$v"))
+            assert p.contains("Dos") && !p.contains("Oculto") && !p.contains("secreto")
+        }
+        assert dicho(pc(.Get, "/api/videos?buscar=secreto")) == "[]"
+    }
+}
+
+test "un recorte que falla se le dice a la dueña hasta que uno salga bien" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        let aviso = "No se pudo recortar"
+        assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
+        std.sys.write_text("/datos/videos/$id.mp4", "malo")?
+        recortar_ya(id, 5, 12)?
+        assert estado_de(id) == "{\"estado\":\"listo\"}"
+        for _ in 0..2 { assert dicho(pc(.Get, "/biblioteca/$id")).contains(aviso) }
+        assert !dicho(http.call(.Get, "/$id")).contains(aviso) && !dicho(http.call(.Get, "/$id/estado")).contains("fall")
+        std.sys.write_text("/datos/videos/$id.mp4", "bueno")?
+        recortar_ya(id, 5, 12)?
+        assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
+
+        // Un corte de luz antes de empezar tampoco recortó nada.
+        cortar_en(id, .Procesando, [("mp4", "entero"), ("recorte", "{\"desde\":5,\"hasta\":6}")])?
+        revisar(config(), ahora())?
+        assert dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
     }
 }
 
@@ -314,22 +362,25 @@ test "tras un corte se retoma donde iba" {
     }
 }
 
-test "la limpieza cierra lo abandonado, borra lo vacío y recoge lo que no es de nadie" {
+test "lo que quedó a medias espera a su PC hasta que caduca, y se recoge lo que no es de nadie" {
     provide { Prueba, App.Toma(config()) } {
         std.sys.Fs.make_dir_all("/datos/videos")?
         let con_algo = video_nuevo()?
         let vacio = video_nuevo()?
         assert tramo(con_algo, 0, "abc").status == 204
         std.sys.write_text("/datos/videos/bbbbbbbbbbbbbbbbbbbbbb.mp4", "x")?
-        std.sys.Clock.Test.advance(std.time.seconds(86_399))
-        revisar(config(), ahora())?
-        assert estado_de(con_algo) == "{\"estado\":\"grabando\"}"
-        assert std.sys.Fs.list("/datos/videos")?.len() == 1
-        std.sys.Clock.Test.advance(std.time.seconds(2))
+        std.sys.Clock.Test.advance(std.time.seconds(20 * 86_400))
         revisar(config(), ahora())?
         preparar()?
-        assert estado_de(con_algo) == "{\"estado\":\"listo\"}"
-        assert http.call(.Get, "/$vacio").status == 404
+        assert std.sys.Fs.list("/datos/videos")?.len() == 1
+        for id in [con_algo.clone(), vacio.clone()] { assert estado_de(id) == "{\"estado\":\"grabando\"}" }
+        assert tramo(con_algo, 3, "def").status == 204
+        assert pc(.Post, "/api/videos/$con_algo/cerrar", "{\"bytes\":6}").status == 202
+        preparar()?
+        assert dicho(http.call(.Get, "/$con_algo/video", "Range: bytes=0-")) == "video hecho de abcdef"
+        std.sys.Clock.Test.advance(std.time.seconds(11 * 86_400))
+        revisar(config(), ahora())?
+        assert std.sys.Fs.list("/datos/videos")?.is_empty()
     }
 }
 
@@ -419,5 +470,17 @@ test "toda respuesta lleva sus cabeceras y solo insertar se deja meter en otra w
         let etag = http.call(.Get, "/estatico/toma.css").header("etag") ?? ""
         assert http.call(.Get, "/estatico/toma.css", "If-None-Match: $etag").status == 304
         assert http.call(.Delete, "/$id").status == 405
+    }
+}
+
+test "un extraño no llena la base con visitas ni reacciones" {
+    provide { Prueba, App.Toma(config()) } {
+        let id = video_listo()?
+        for i in 0..2010 {
+            assert http.call(.Post, "/$id/visita", "", "{\"sesion\":\"s$i\",\"segundo\":1}").status == 204
+            assert http.call(.Post, "/$id/reacciones", "", "{\"emoji\":\"👍\",\"segundo\":1}").status == 204
+        }
+        assert base.visitas(id)?.len() == 2000
+        assert base.reacciones(id)?[0].veces == 2000
     }
 }

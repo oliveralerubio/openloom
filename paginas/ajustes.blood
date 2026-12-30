@@ -8,6 +8,8 @@ pub struct Ficha {
     pub comentarios: Vec<nucleo.Comentario>,
     pub visitas: Vec<nucleo.Visita>,
     pub con_subtitulos: bool,
+    /// El último recorte que se pidió no se pudo hacer.
+    pub recorte_fallido: bool,
     pub espacios: Vec<str>,
 }
 
@@ -17,7 +19,7 @@ pub fn pagina_ajustes(f: Ficha, base: str, ahora: i64) -> str {
     let titulo = titulo_de(f.video)
     let listo = estado_de(f.video) is .Listo
     let sala = if listo {
-        html.Html.concat([reproductor(f.video, Pista { subtitulos: f.con_subtitulos, capitulos: f.capitulos.clone() }), recorte(f.video)])
+        html.Html.concat([aviso_recorte(f.recorte_fallido), reproductor(f.video, Pista { subtitulos: f.con_subtitulos, capitulos: f.capitulos.clone() }), recorte(f.video)])
     } else {
         html"""
         <div class="aviso-estado">${estado_duena(f.video)}</div>
@@ -74,6 +76,13 @@ priv fn estado_duena(v: nucleo.Video) -> html.Html {
         <h2>No se pudo preparar</h2><p>Lo que se subió sigue en el servidor y el original en tu PC. Prueba a subirlo otra vez con <code>toma subir</code>.</p>
         """,
     }
+}
+
+priv fn aviso_recorte(fallido: bool) -> html.Html {
+    if !fallido { return html.Html.empty() }
+    html"""
+    <div class="aviso-estado" role="alert"><h2>No se pudo recortar</h2><p>El video sigue entero, como estaba: quien tenga el enlace ve también lo que querías quitar. Prueba a recortarlo otra vez.</p></div>
+    """
 }
 
 priv fn datos(f: Ficha) -> html.Html {

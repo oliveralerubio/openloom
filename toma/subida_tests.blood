@@ -49,7 +49,7 @@ test "con pérdidas, repeticiones y reinicios llega el archivo exacto" (seed: u6
             for _ in 0..std.num.min(quedan, t.pick(12)) { archivo.push((archivo.len() * 7 % 251).to_u8()) }
         }
         let fase: Fase = if archivo.len() < final { .Grabando } else { .Grabada }
-        let paso = siguiente(fase, s, posicion, archivo.len(), 16)
+        let paso = siguiente(fase, s, posicion, .Some(archivo.len()), 16)
         if paso is .Fin { break }
         if paso is .Esperar { continue }
         // Los fallos se acaban: sin eso nada podría terminar.
@@ -57,7 +57,7 @@ test "con pérdidas, repeticiones y reinicios llega el archivo exacto" (seed: u6
         match azar {
             // La petición se pierde.
             0 => posicion = .None
-            // Llega pero se pierde la respuesta. Crear no: dejaría un video vacío, que el servidor cierra solo.
+            // Llega pero se pierde la respuesta. Crear no: dejaría un video vacío, que caduca solo.
             1 if !(paso is .Crear) => {
                 let _ = f.atender(paso, archivo)
                 posicion = .None
@@ -91,7 +91,7 @@ test "un 409 manda: se sigue por donde diga el servidor" {
     let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
     let posicion: Option<u64> = .Some(10)
     assert recibir(.Mandar { desde: 10, largo: 5 }, Respuesta { estado: 409, posicion: .Some(4) }, mut s, mut posicion) == ""
-    let paso = siguiente(.Grabada, s, posicion, 15, 100)
+    let paso = siguiente(.Grabada, s, posicion, .Some(15), 100)
     assert paso is .Mandar { desde: 4, largo: 11 }
 }
 
@@ -105,23 +105,23 @@ test "lo que ya no está en el servidor no se vuelve a crear" {
     let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
     let posicion: Option<u64> = .None
     assert recibir(.Preguntar, Respuesta { estado: 404 }, mut s, mut posicion) == ""
-    assert siguiente(.Grabada, s, posicion, 15, 100) is .Fin
+    assert siguiente(.Grabada, s, posicion, .Some(15), 100) is .Fin
 }
 
 test "descartar y apartar borran del servidor una vez, y nada si no llegó a crearse" {
     let s = Subida { id: ID, enlace: "", cerrada: true, perdida: false, intentos_texto: 0 }
     let posicion: Option<u64> = .None
     for fase in [Fase.Apartada, Fase.Descartada] {
-        assert siguiente(fase, s, posicion, 15, 100) is .Borrar
-        assert siguiente(fase, Subida.nueva(), posicion, 15, 100) is .Fin
+        assert siguiente(fase, s, posicion, .Some(15), 100) is .Borrar
+        assert siguiente(fase, Subida.nueva(), posicion, .Some(15), 100) is .Fin
     }
     assert recibir(.Borrar, Respuesta { estado: 404 }, mut s, mut posicion) == ""
-    assert siguiente(.Descartada, s, posicion, 15, 100) is .Fin
+    assert siguiente(.Descartada, s, posicion, .Some(15), 100) is .Fin
 }
 
 test "si el servidor tiene más que el disco se cierra con lo suyo" {
     let s = Subida { id: ID, enlace: "", cerrada: false, perdida: false, intentos_texto: 0 }
-    assert siguiente(.Grabada, s, .Some(20), 15, 100) is .Cerrar(20)
+    assert siguiente(.Grabada, s, .Some(20), .Some(15), 100) is .Cerrar(20)
 }
 
 test "la causa que da el servidor se enseña tal cual" {

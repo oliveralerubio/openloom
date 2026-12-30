@@ -24,8 +24,9 @@ layer Servidor(c: Config): http.StreamApp needs { http.App, Entregas, std.sys.Fs
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 
-    /// A quien no trae la clave no se le lee el cuerpo.
+    /// No se lee el cuerpo de lo que no existe ni de quien no trae la clave.
     fn check_head(req: http.Request) -> http.HeadVerdict {
+        if http.unmatched_response(req) is .Some(r) { return .Reply(vestir(move r, false)) }
         if filas.get_view(req.route_id.to_u64()) is .Some(f) && es_de_duena(f.1.ruta) {
             if negar_a_extranos(c, req) is .Some(n) { return .Reply(vestir(fallo(n.estado, n.texto), false)) }
         }
@@ -86,10 +87,10 @@ priv fn empujar(mut reactor: http.Reactor, t: http.SocketTransport, mut e: Entre
     .Fin
 }
 
-/// Lo mismo que espera el PC por un tramo: con mala red, 8 MB tardan.
-priv const PETICION_MS: u64 = 1_800_000
+/// Con mala red, 8 MB tardan.
+priv const PETICION_MS: u64 = 300_000
 /// Un navegador en pausa deja de leer; pasado este rato pedirá otra vez lo que le falte.
-priv const LECTURA_MS: u64 = 300_000
+priv const LECTURA_MS: u64 = 60_000
 
 pub const TIC_MS: u64 = 200
 priv const REVISAR_CADA: u64 = 300

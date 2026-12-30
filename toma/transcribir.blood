@@ -13,7 +13,8 @@ priv fn transcribir(archivo: str, dir: str) -> Vec<nucleo.Frase> needs { std.sys
         fail Falla { causa: "no se pudo sacar el sonido" }
     }
     // 16 kHz, 16 bits, una pista: 32 bytes por milisegundo.
-    let total = largo(audio) / 32
+    let .Some(bytes) = largo(audio) else { fail Falla { causa: "no se pudo sacar el sonido" } }
+    let total = bytes / 32
     let silencios = leer_silencios(oir_silencios(audio)?, total)
     let frases: Vec<nucleo.Frase> = []
     for p in cortar(silencios, total) {

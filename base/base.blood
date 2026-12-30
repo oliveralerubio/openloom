@@ -14,8 +14,8 @@ pub struct Filtro {
 pub struct Medidas { pub bytes: u64, pub duracion_ms: u64, pub ancho: u64, pub alto: u64 }
 
 pub fn crear(id: str, n: nucleo.Nuevo, ahora: i64) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO video(id, titulo, titulo_liso, espacio, estado, creado, caduca, ultimo_tramo)
-        VALUES($id, ${n.titulo}, ${liso(n.titulo)}, ${n.espacio}, ${nucleo.Estado.nombre(.Grabando)}, $ahora, ${ahora + nucleo.CADUCA_S}, $ahora)".exec()?
+    let _ = sql"INSERT INTO video(id, titulo, titulo_liso, espacio, estado, creado, caduca)
+        VALUES($id, ${n.titulo}, ${liso(n.titulo)}, ${n.espacio}, ${nucleo.Estado.nombre(.Grabando)}, $ahora, ${ahora + nucleo.CADUCA_S})".exec()?
 }
 
 /// También devuelve los caducados: antes de enseñarlo a otros, `visible`.
@@ -46,13 +46,23 @@ pub fn poner_estado(id: str, e: nucleo.Estado) needs { sql.Db } fails { sql.Erro
 }
 
 /// `bytes` es el total que ya tiene el servidor, no lo que trajo este tramo.
-pub fn recibir(id: str, bytes: u64, ahora: i64) needs { sql.Db } fails { sql.Error } {
-    una(sql"UPDATE video SET bytes = $bytes, ultimo_tramo = $ahora WHERE id = $id")?
+pub fn recibir(id: str, bytes: u64) needs { sql.Db } fails { sql.Error } {
+    una(sql"UPDATE video SET bytes = $bytes WHERE id = $id")?
 }
 
 /// Lo deja `Listo` con sus medidas.
 pub fn terminar(id: str, m: Medidas) needs { sql.Db } fails { sql.Error } {
     una(sql"UPDATE video SET estado = ${nucleo.Estado.nombre(.Listo)}, bytes = ${m.bytes}, duracion_ms = ${m.duracion_ms}, ancho = ${m.ancho}, alto = ${m.alto} WHERE id = $id")?
+}
+
+/// Lo deja `Listo` como estaba antes de intentar el recorte.
+pub fn recorte_fallo(id: str) needs { sql.Db } fails { sql.Error } {
+    una(sql"UPDATE video SET estado = ${nucleo.Estado.nombre(.Listo)}, recorte_fallido = 1 WHERE id = $id")?
+}
+
+/// Si el último recorte que se intentó no salió.
+pub fn recorte_fallido(id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT recorte_fallido FROM video WHERE id = $id".scalar<bool>()?
 }
 
 /// `conservar: false` sobre uno que ya caducaba no le alarga la vida.
@@ -80,17 +90,28 @@ pub fn leer_huella(id: str) -> Option<str> needs { sql.Db } fails { sql.Error } 
     sql"SELECT huella FROM video WHERE id = $id".scalar_opt<str>()?
 }
 
-/// Sustituye todo el texto anterior.
+/// Sustituye todo el texto anterior. Llega con los tiempos del original: se le hacen los mismos
+/// recortes que ya se le hicieron al video.
 pub fn poner_texto(id: str, t: nucleo.Texto) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { cambiar_texto(id, t)? } }?
 }
 
 priv fn cambiar_texto(id: str, t: nucleo.Texto) needs { sql.Db } fails { sql.Error } {
-    una(sql"UPDATE video SET resumen = ${t.resumen} WHERE id = $id")?
-    if !t.titulo_sugerido.is_empty() {
+    let recortes = sql"SELECT desde, hasta FROM recorte WHERE video = $id ORDER BY n".query_as<FilaRecorte>()?
+    let frases = t.frases.clone()
+    let capitulos = t.capitulos.clone()
+    for f in recortes {
+        let r = nucleo.Recorte { desde: f.desde, hasta: f.hasta }
+        frases = nucleo.recortar_frases(frases, r)
+        capitulos = nucleo.recortar_capitulos(capitulos, r)
+    }
+    // El resumen y el título sugerido cuentan el video entero, también lo quitado.
+    let resumen = if recortes.is_empty() { t.resumen.clone() } else { "" }
+    una(sql"UPDATE video SET resumen = $resumen WHERE id = $id")?
+    if recortes.is_empty() && !t.titulo_sugerido.is_empty() {
         let _ = sql"UPDATE video SET titulo = ${t.titulo_sugerido}, titulo_liso = ${liso(t.titulo_sugerido)} WHERE id = $id AND NOT titulo_propio".exec()?
     }
-    sustituir(id, t.frases, t.capitulos)?
+    sustituir(id, frases, capitulos)?
 }
 
 pub fn frases(id: str) -> Vec<nucleo.Frase> needs { sql.Db } fails { sql.Error } {
@@ -104,13 +125,16 @@ pub fn capitulos(id: str) -> Vec<nucleo.Capitulo> needs { sql.Db } fails { sql.E
 }
 
 /// Deja el video `Listo` con las medidas del archivo ya recortado y mueve con él todo lo que va por
-/// tiempo. No es repetible: una segunda llamada recorta otra vez.
+/// tiempo. Vacía el resumen, que contaba también lo quitado. No es repetible: una segunda llamada
+/// recorta otra vez.
 pub fn recortar(id: str, r: nucleo.Recorte, m: Medidas) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { mover(id, r, m)? } }?
 }
 
 priv fn mover(id: str, r: nucleo.Recorte, m: Medidas) needs { sql.Db } fails { sql.Error } {
     terminar(id, m)?
+    una(sql"UPDATE video SET resumen = '', recorte_fallido = 0 WHERE id = $id")?
+    let _ = sql"INSERT INTO recorte(video, desde, hasta) VALUES($id, ${r.desde}, ${r.hasta})".exec()?
     sustituir(id, nucleo.recortar_frases(frases(id)?, r), nucleo.recortar_capitulos(capitulos(id)?, r))?
     for tabla in ["comentario", "reaccion"] {
         let _ = sql"DELETE FROM ${sql.ident(tabla)} WHERE video = $id AND (segundo < ${r.desde} OR segundo > ${r.hasta})".exec()?
@@ -180,11 +204,6 @@ pub fn visitas(id: str) -> Vec<nucleo.Visita> needs { sql.Db } fails { sql.Error
 /// Los que ya no son `visible`.
 pub fn caducados(ahora: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
     sql.column<str>(sql"SELECT id FROM video WHERE caduca <= $ahora ORDER BY caduca")?
-}
-
-/// Los que siguen grabando sin recibir nada desde hace `nucleo.ABANDONO_S`.
-pub fn abandonados(ahora: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
-    sql.column<str>(sql"SELECT id FROM video WHERE estado = ${nucleo.Estado.nombre(.Grabando)} AND ultimo_tramo <= ${ahora - nucleo.ABANDONO_S} ORDER BY ultimo_tramo")?
 }
 
 /// Con todo lo que cuelga de él.
