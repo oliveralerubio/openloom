@@ -26,6 +26,8 @@ pub struct Config {
     /// Con qué nombre se le pide a Muster: sin uno no da secretos con permisos.
     agente: str = "hermes"
     modelo: str = "qwen3.5:9b"
+    /// Avisar cuando alguien ve o comenta un video.
+    avisos: bool = true
 }
 
 /// Solo líneas `nombre = "valor"`, en blanco o con `#`: es todo lo que necesita.
@@ -59,6 +61,10 @@ priv fn leer_config(texto: str) -> Config fails { Falla } {
             "clave" => c.clave = valor
             "agente" => c.agente = valor
             "modelo" => c.modelo = valor
+            "avisos" => {
+                if valor != "si" && valor != "no" { fail Falla { causa: "openloom.toml: avisos debe ser si o no" } }
+                c.avisos = valor == "si"
+            }
             _ => fail Falla { causa: "openloom.toml: no conozco «$nombre»" }
         }
     }
@@ -106,4 +112,10 @@ pub fn Cuenta.pedir(mut c: Cuenta, metodo: str, ruta: str, cabeceras: Vec<str>, 
         metodo: metodo.clone(), url: "${c.servidor}$ruta", clave: c.clave.clone(),
         cabeceras: cabeceras.clone(), cuerpo: cuerpo.clone(), limite_s: limite_s,
     })?
+}
+
+/// Varios archivos de una vez, con una sola conexión. De cada uno, lo que sigue a `ruta` y dónde guardarlo.
+pub fn Cuenta.bajar(mut c: Cuenta, ruta: str, archivos: Vec<(str, str)>, limite_s: u64) needs { std.sys.Process, Http } fails { SinRed } {
+    c.abrir()?
+    let _ = Http.enviar(Peticion { metodo: "GET", url: "${c.servidor}$ruta", clave: c.clave.clone(), archivos: archivos.clone(), limite_s: limite_s })?
 }

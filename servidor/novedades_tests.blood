@@ -1,0 +1,29 @@
+namespace servidor
+
+priv fn ver_una_vez(id: str, sesion: str, cabecera: str) -> http.Response needs { http.App } {
+    http.call(.Post, "/$id/visita", cabecera, "{\"sesion\":\"$sesion\",\"segundo\":1}")
+}
+
+priv fn novedades_desde(hora: i64) -> nucleo.Novedades needs { http.App } fails { std.json.Bad } {
+    std.json.decode<nucleo.Novedades>(dicho(pc(.Get, "/api/novedades?desde=$hora")))?
+}
+
+test "la visita de otro es una novedad; la de la dueña no se guarda" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_listo()?
+        let primera = std.json.decode<nucleo.Novedades>(dicho(pc(.Get, "/api/novedades")))?
+        assert primera == nucleo.Novedades { hasta: ahora(), videos: [] }
+        for ruta in ["/biblioteca", "/biblioteca/$id"] {
+            let dada = pc(.Get, ruta).header("set-cookie") ?? ""
+            for parte in ["Path=/;", "HttpOnly", "Secure", "SameSite=Lax", "Max-Age="] { assert "$dada;".contains(parte) }
+            let r = ver_una_vez(id, "propia", "Cookie: otra=1; ${dada.split(";")[0]}")
+            assert r.status == 204 && dicho(r) == dicho(ver_una_vez(id, "ajena", ""))
+        }
+        assert base.visitas(id)?.len() == 1
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let n = novedades_desde(primera.hasta)?
+        assert n == nucleo.Novedades { hasta: primera.hasta + 1, videos: [nucleo.Novedad { id, titulo: "Reunión <b>", visitas: 1, comentarios: [] }] }
+        assert novedades_desde(n.hasta)?.videos.is_empty()
+        assert pc(.Get, "/api/novedades?desde=ayer").status == 400
+    }
+}

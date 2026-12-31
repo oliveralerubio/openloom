@@ -46,15 +46,16 @@ Las muletillas se marcan, no se borran: en los subtítulos no salen, en el edito
 - Pasan por la misma puerta que el video. La página lo anuncia con `<link rel="alternate" type="text/markdown">`.
 - Las capturas se hacen al preparar el video, no al pedirlas: una por cambio visible, al menos una cada 16 s y como mucho 60. Van repartidas si sobran.
 - No lleva comentarios: los escribe cualquiera y un agente podría obedecerlos.
+- Con clave o de invitados, quien no tiene permiso recibe 401 y una frase que lo explica. La clave de la dueña abre cualquier video.
 - `openloom agente [ID]` baja lo mismo a una carpeta del PC, con las imágenes, y dice su ruta. Sirve también para videos con clave o de invitados, y copia el texto para el agente.
 
 ## Avisos
 
-`GET /api/novedades?desde=S` da `{hasta, videos: [{id, titulo, visitas, comentarios: [{autor, texto}]}]}` con lo ocurrido desde `S`, en segundos. Sin `desde` no cuenta nada y solo dice desde cuándo mirar.
+`GET /api/novedades?desde=S` da `{hasta, videos: [{id, titulo, visitas, comentarios: [{autor, texto}]}]}` con lo ocurrido desde `S`, en segundos. El segundo de `hasta` no entra: aún puede traer algo más, y sale entero en la siguiente. Sin `desde` no cuenta nada y solo dice desde cuándo mirar.
 
 - El timer que ya existe la pide cada 5 minutos y enseña un aviso por video, que lo abre al pulsarlo. Lo que pase con el PC apagado sale al encenderlo.
 - Con `avisos = "no"` en `openloom.toml` no se pide.
-- Lo que ve la propia dueña no cuenta: la biblioteca deja una cookie que solo dice «no me cuentes». Falsificarla solo esconde la visita propia.
+- Lo que ve la propia dueña no cuenta: la biblioteca deja una cookie que solo dice «no me cuentes». Falsificarla solo esconde la visita propia. Sus comentarios sí avisan.
 
 ## API que cambia
 

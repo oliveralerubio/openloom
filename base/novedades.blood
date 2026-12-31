@@ -1,0 +1,30 @@
+/// Lo que pasó desde la última vez que se miró (spec 06, «Avisos»).
+namespace base
+
+@derive(sql.Row)
+priv struct FilaNovedad { id: str, titulo: str, visitas: u64 }
+
+@derive(sql.Row)
+priv struct FilaDicho { autor: str, texto: str }
+
+/// Lo ocurrido desde `desde` hasta `ahora`, sin contar el segundo de `ahora`: aún puede traer algo más,
+/// y entra entero en la siguiente. Los videos caducados no salen: ya no se pueden abrir.
+pub fn novedades(desde: i64, ahora: i64) -> nucleo.Novedades needs { sql.Db } fails { sql.Error } {
+    let filas = sql"SELECT id, titulo, visitas FROM (
+        SELECT v.id, v.titulo, v.creado,
+            (SELECT count(*) FROM visita WHERE video = v.id AND creada >= $desde AND creada < $ahora) AS visitas,
+            (SELECT count(*) FROM comentario WHERE video = v.id AND creado >= $desde AND creado < $ahora) AS dichos
+        FROM video v WHERE v.caduca IS NULL OR v.caduca > $ahora)
+        WHERE visitas > 0 OR dichos > 0 ORDER BY creado DESC, id".query_as<FilaNovedad>()?
+    let videos: Vec<nucleo.Novedad> = []
+    for f in filas {
+        let dichos = sql"SELECT autor, texto FROM comentario WHERE video = ${f.id} AND creado >= $desde AND creado < $ahora ORDER BY n".query_as<FilaDicho>()?
+        videos.push(nucleo.Novedad {
+            id: f.id.clone()
+            titulo: f.titulo.clone()
+            visitas: f.visitas
+            comentarios: [nucleo.Novedad.Comentario { autor: d.autor.clone(), texto: d.texto.clone() } for d in dichos]
+        })
+    }
+    nucleo.Novedades { hasta: ahora, videos }
+}

@@ -42,6 +42,19 @@ priv fn avisar_enlace(titulo: str, texto: str, enlace: str) needs { std.sys.Proc
     ])
 }
 
+/// Con textos que escribe cualquiera; al pulsarlo se abre `enlace`. `false`: el escritorio no lo recibió.
+priv fn avisar_ajeno(titulo: str, texto: str, enlace: str) -> bool needs { std.sys.Process } {
+    lanzar(["omarchy-notification-send", "--app-name", "OpenLoom", "-g", "󰑋", inerte(titulo), inerte(texto), "--exec", "xdg-open", enlace.clone()])
+}
+
+/// Se lee igual, pero ya no es una opción de la orden, ni una etiqueta, ni un enlace que pulsar. Escapar
+/// no sirve: el escritorio deshace `&lt;` varias veces.
+priv fn inerte(s: str) -> str {
+    let nada = "\u{200B}"
+    let t = s.replace("<", "<$nada").replace("&", "&$nada").replace("://", ":$nada//")
+    if t.starts_with("-") { "$nada$t" } else { t }
+}
+
 priv fn avisar_fallo(titulo: str, texto: str) needs { std.sys.Process } {
     let _ = lanzar(["omarchy-notification-send", "--app-name", "OpenLoom", "-u", "critical", "-t", "8000", titulo.clone(), texto.clone()])
 }

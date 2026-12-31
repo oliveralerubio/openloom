@@ -90,7 +90,7 @@ priv fn cookie_de(id: str, clave: str) -> str needs { http.App } {
     "Cookie: ${dada.split(";")[0]}"
 }
 
-priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{archivo}", "openloom.css") }
+priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{ms}", "0").replace("{archivo}", "openloom.css") }
 
 priv fn pasa(r: http.Response) -> bool { r.status != 401 && r.status != 403 }
 
@@ -138,7 +138,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
         for f in tabla() {
             if es_de_duena(f.1.ruta) || !f.0.contains("{id}") || f.1.ruta is .DarClave { continue }
             let ruta = concreta(f.0, id)
-            for mala in ["", ajena.clone(), "Cookie: openloom=", DUENA, CADDY] {
+            for mala in ["", ajena.clone(), "Cookie: openloom=", CADDY] {
                 let r = http.call(f.1.metodo, ruta, mala)
                 if f.1.ruta is .Pagina | .Insertar {
                     let aviso = if f.1.ruta is .Insertar { "Este video es privado" } else { "Este video tiene clave" }
@@ -148,6 +148,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
                 }
             }
             assert pasa(http.call(f.1.metodo, ruta, buena))
+            assert pasa(http.call(f.1.metodo, ruta, DUENA))
         }
         assert dicho(http.call(.Get, "/$id", buena)).contains("Reunión")
 
@@ -164,7 +165,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
 test "la biblioteca da el pase de los videos con clave" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
-        assert pc(.Get, "/biblioteca").header("set-cookie").is_none()
+        assert !(pc(.Get, "/biblioteca").header("set-cookie") ?? "").starts_with("openloom=")
         let _ = poner_una_clave(id)?
         for ruta in ["/biblioteca", "/biblioteca/$id"] {
             let pase = (pc(.Get, ruta).header("set-cookie") ?? "").split(";")[0]

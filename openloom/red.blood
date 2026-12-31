@@ -10,6 +10,8 @@ pub struct Peticion {
     pub clave: str = ""
     pub cabeceras: Vec<str> = []
     pub cuerpo: Cuerpo = .Nada
+    /// Si hay, se baja cada `url` + primero al archivo segundo, y uno que falle los corta todos.
+    pub archivos: Vec<(str, str)> = []
     pub limite_s: u64 = 30
 }
 
@@ -40,7 +42,9 @@ priv fn es_local(url: str) -> bool {
 
 priv fn configuracion(p: Peticion) -> str {
     let c = "silent\ngloboff\nconnect-timeout = 15\nspeed-limit = 1000\nspeed-time = 30\n"
-    c.push("url = ${citar(p.url)}\nrequest = ${citar(p.metodo)}\n")
+    if p.archivos.is_empty() { c.push("url = ${citar(p.url)}\n") } else { c.push("fail\nfail-early\n") }
+    for a in p.archivos { c.push("url = ${citar("${p.url}${a.0}")}\noutput = ${citar(a.1)}\n") }
+    c.push("request = ${citar(p.metodo)}\n")
     c.push(if es_local(p.url) { "proto = \"=http\"\nnoproxy = \"*\"\n" } else { "proto = \"=https\"\n" })
     c.push("max-time = ${p.limite_s}\nmax-filesize = $RESPUESTA_MAX\n")
     c.push("write-out = \"\\n%{http_code} %header{openloom-posicion}\"\nheader = \"Expect:\"\n")
@@ -58,6 +62,7 @@ priv fn causa_de_curl(codigo: u8) -> str {
     match codigo {
         5 | 6 => "no se encuentra el servidor"
         7 => "no se pudo conectar con el servidor"
+        22 => "el servidor no dio uno de los archivos"
         28 => "el servidor tardó demasiado"
         35 | 60 => "la conexión segura falló"
         18 | 52 | 55 | 56 | 92 => "la conexión se cortó"

@@ -1,0 +1,22 @@
+/// La grabación para un agente: el texto y sus capturas (spec 06, «Agentes»).
+namespace servidor
+
+priv fn para_agente(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let relato = paginas.Relato {
+        frases: base.frases(v.id)?
+        capitulos: base.capitulos(v.id)?
+        cuadros: base.cuadros(v.id)?
+        video: v.clone()
+    }
+    http.Response.text(200, paginas.relato(relato, c.origen)).with_content_type("text/markdown; charset=utf-8")
+}
+
+/// Solo los momentos de la lista. El nombre del archivo sale del número, nunca de lo que se pidió.
+priv fn cuadro(c: Config, id: str, pedido: str) -> http.Response needs { sql.Db, std.sys.Fs } fails { Negado, sql.Error, std.sys.IoError } {
+    let no_hay = Negado { estado: 404, texto: "No hay captura de ese momento." }
+    let ms = std.num.parse_u64(pedido) catch { _ => fail no_hay }
+    if !base.cuadros(id)?.contains(ms) { fail no_hay }
+    let archivo = ruta(c, id, "$ms.cuadro")
+    if !std.sys.Fs.exists(archivo)? { fail no_hay }
+    http.Response.bytes(200, std.sys.Fs.read(archivo)?).with_content_type("image/jpeg")
+}

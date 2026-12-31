@@ -48,8 +48,9 @@ priv fn pase(c: Config, id: str, p: base.Puerta, n: i64, vence: i64) -> str {
 
 priv fn firma(c: Config, que: str) -> str { std.enc.hex_str(std.crypto.hmac_sha256(c.clave, que)) }
 
-/// Quién trae el pase, o `None` si no vale.
+/// Quién trae el pase, o `None` si no vale. El PC de la dueña no lo necesita: trae su clave.
 priv fn trae_pase(c: Config, req: http.Request, id: str, p: base.Puerta) -> Option<i64> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if req.bearer() is .Some(k) && std.crypto.ct_eq(k, c.clave) { return .Some(ALGUIEN) }
     let dado = http.Cookie.get(req.header("cookie") ?? "", "openloom") ?? ""
     let (n, vence) = match p {
         .Abierta => return .Some(ALGUIEN)

@@ -6,7 +6,8 @@ Graba un pedazo de pantalla contigo hablando y, al parar, ya tienes el enlace co
 
 - **Al grabar:** pedazo, ventana, pantalla o solo cámara. Tu cámara sale en un círculo que se mueve. Hay cuenta atrás, pausa, reinicio y dibujo sobre la pantalla. Sube mientras grabas y, si se corta la red, sigue donde iba.
 - **Al ver:** velocidad, subtítulos, texto que lleva a cada momento, capítulos, resumen, comentarios y reacciones. Quien mira no necesita cuenta.
-- **En tu biblioteca:** búsqueda dentro de lo dicho, espacios, recorte, contraseña, caducidad y visitas.
+- **En tu biblioteca:** búsqueda dentro de lo dicho, espacios, recorte, contraseña, caducidad y visitas. El PC te avisa cuando alguien ve o comenta un video.
+- **Con un agente:** `openloom agente` baja la última grabación, o la que digas, como texto con capturas de cada momento, y copia la frase para dársela a tu agente. Si el video no pide clave ni invitación, basta con pasarle `https://videos.example.com/ID/agente`.
 
 La transcripción y el resumen se hacen en tu PC con modelos locales. Si no los tienes, todo lo demás funciona igual.
 

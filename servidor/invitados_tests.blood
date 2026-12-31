@@ -79,7 +79,8 @@ test "un video de invitados solo se abre con el pase de una invitación viva" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_de_invitados()?
         let otro = video_de_invitados()?
-        for mala in ["", DUENA, CADDY, "Cookie: openloom=", "Cookie: openloom=0.99999999999.aa", "Cookie: openloom=1.2", pase_de(otro, ANA)?] { assert cerrado_con(id, mala) }
+        for mala in ["", CADDY, "Cookie: openloom=", "Cookie: openloom=0.99999999999.aa", "Cookie: openloom=1.2", pase_de(otro, ANA)?] { assert cerrado_con(id, mala) }
+        assert abierto_con(id, DUENA)
         assert pedir_uno(id, EVA)?.is_none()
         assert dar(id, EVA, "000000").status == 403
 

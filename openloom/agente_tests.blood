@@ -1,0 +1,44 @@
+namespace openloom
+
+const RELATO: str = "# Hola\n\n![Captura en 0:02](https://s.example/0123456789abcdefghijAB/cuadro/2000)\n\n**0:03** mira /0123456789abcdefghijAB/cuadro/7\n"
+
+/// Un servidor con una captura. `falla`: el texto sí llega y las capturas no.
+priv layer UnVideo(falla: bool): Http needs { std.sys.Fs } {
+    fn enviar(p: Peticion) -> Respuesta fails { SinRed } {
+        if p.clave != "k" { return Respuesta { estado: 401 } }
+        if p.archivos.is_empty() { return Respuesta { estado: 200, cuerpo: RELATO } }
+        if falla { fail SinRed { causa: "sin red" } }
+        for a in p.archivos { std.sys.write_text(a.1, "${p.url}${a.0}") catch { std.sys.IoError { .. } => fail SinRed { causa: "disco" } } }
+        Respuesta { estado: 200 }
+    }
+}
+
+test "la grabación queda en una carpeta, con sus capturas al lado, y un fallo no la estropea" {
+    let cuenta = Cuenta { servidor: "https://s.example", agente: "", referencia: "", clave: "k" }
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        provide { UnVideo(false) } {
+            for _ in 0..2 { assert traer("/c", ID, mut cuenta)? == "/c/openloom/agente/$ID/grabacion.md" }
+        }
+        provide { UnVideo(true) } {
+            let ruta: Option<str> = try traer("/c", ID, mut cuenta)
+            assert ruta.is_none()
+        }
+        let dir = "/c/openloom/agente/$ID"
+        assert std.sys.Fs.read_text("$dir/grabacion.md")? == "# Hola\n\n![Captura en 0:02](2000.jpg)\n\n**0:03** mira /$ID/cuadro/7\n"
+        assert std.sys.Fs.read_text("$dir/2000.jpg")? == "https://s.example/$ID/cuadro/2000"
+    }
+}
+
+test "agente admite un id, un enlace o nada" {
+    assert interpretar(["agente"])? == .Agente { id: "" }
+    for bueno in [ID, "https://s.example/$ID", "https://s.example/$ID?t=83", "https://s.example/biblioteca/$ID#x", "https://s.example/$ID/agente"] {
+        assert interpretar(["agente", bueno.clone()])? == .Agente { id: ID }
+    }
+    for malo in ["../x", "https://s.example/", "https://s.example/..%2f$ID"] { assert orden("agente $malo").starts_with("mal: ") }
+}
+
+test "la clave no viaja en los argumentos y todas las capturas van en una petición" {
+    let c = configuracion(Peticion { metodo: "GET", url: "https://s.example/x/", clave: "k", archivos: [("1", "/a/1.jpg"), ("2", "/a/2.jpg")] })
+    assert c.contains("url = \"https://s.example/x/1\"\noutput = \"/a/1.jpg\"\nurl = \"https://s.example/x/2\"\noutput = \"/a/2.jpg\"\n")
+    assert !c.contains("url = \"https://s.example/x/\"\n")
+}

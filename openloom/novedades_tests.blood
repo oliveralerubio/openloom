@@ -1,0 +1,87 @@
+namespace openloom
+
+const OTRO: str = "abcdefghij0123456789AB"
+
+/// Contesta con lo que diga el archivo `/respuesta`; si no está, no hay red.
+priv layer Red: Http needs { std.sys.Fs } {
+    fn enviar(p: Peticion) -> Respuesta fails { SinRed } {
+        apuntar("/pedidas", p.url)
+        Respuesta { estado: 200, cuerpo: std.sys.Fs.read_text("/respuesta") catch { _ => fail SinRed { causa: "sin red" } } }
+    }
+}
+
+/// Apunta cada aviso en `/avisos`.
+priv layer Escritorio: std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        apuntar("/avisos", std.text.join(cmd.args, "|"))
+        std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+    }
+    ..
+}
+
+priv fn apuntar(donde: str, que: str) needs { std.sys.Fs } {
+    std.sys.write_text(donde, "${std.sys.Fs.read_text(donde) ?? ""}$que\n") ?? ()
+}
+
+priv fn novedad(id: str, titulo: str, visitas: u64, dichos: Vec<(str, str)>) -> nucleo.Novedad {
+    nucleo.Novedad { id: id.clone(), titulo: titulo.clone(), visitas, comentarios: [nucleo.Novedad.Comentario { autor: d.0.clone(), texto: d.1.clone() } for d in dichos] }
+}
+
+priv fn en_linea(videos: Vec<nucleo.Novedad>) -> str { std.text.join(["${a.titulo}/${a.texto}/${a.enlace}" for a in avisos_de(videos, "https://s")], " · ") }
+
+test "lo que dice cada aviso" {
+    assert en_linea([novedad(ID, "Título", 2, [])]) == "2 personas vieron «Título»//https://s/biblioteca/$ID"
+    assert en_linea([novedad(ID, "", 1, [])]).starts_with("1 persona vio «Video sin título»/")
+    assert en_linea([novedad(ID, "Título", 0, [("Ana", "Muy\nclaro")])]) == "Ana comentó «Título»/Muy claro/https://s/biblioteca/$ID"
+    assert en_linea([novedad(ID, "T", 1, [("Ana", "Sí"), ("", "No")])]) == "2 comentarios en «T»/Ana: Sí\nAlguien: No\n1 persona vio el video./https://s/biblioteca/$ID"
+    let largo = std.text.join(["ñ" for _ in 0..2000], "")
+    assert en_linea([novedad(ID, largo, 0, [(largo.clone(), largo.clone())])]).len() < 700
+}
+
+test "como mucho cinco avisos y uno por los demás" {
+    let muchos = [novedad(ID, "T", 1, []) for _ in 0..8]
+    let avisos = avisos_de(muchos, "https://s")
+    assert avisos.len() == 6
+    assert avisos[5].titulo == "Y otros 3 videos con novedades" && avisos[5].enlace == "https://s/biblioteca"
+    assert avisos_de(muchos[0..5].to_vec(), "https://s").len() == 5
+}
+
+test "lo que escribe un extraño no llega como opción, etiqueta ni enlace" {
+    for malo in ["--image=/etc/passwd", "--exec", "-p", "<a href=\"https://malo.example\">x</a>", "&lt;b&gt;", "https://malo.example"] {
+        let s = inerte(malo)
+        assert !s.starts_with("-") && !s.contains("<a") && !s.contains("&l") && !s.contains("://")
+        assert s.replace("\u{200B}", "") == malo
+    }
+    assert inerte("Ana comentó «Título»") == "Ana comentó «Título»"
+}
+
+priv fn salen(r: Rutas, cfg: Config, mut cuenta: Cuenta) -> bool needs { std.sys.Fs, std.sys.Process, Http } {
+    let bien: Option<()> = try avisar_novedades(r, cfg, mut cuenta)
+    bien.is_some()
+}
+
+test "cada novedad se enseña una vez, y nada se pierde sin red ni escritorio" {
+    let r = Rutas { config: "", estado: "/e", videos: "", control: "" }
+    let cfg = Config { servidor: "https://s.example" }
+    let cuenta = Cuenta { servidor: cfg.servidor.clone(), agente: "", referencia: "", clave: "k" }
+    provide { std.sys.MemFs, std.sys.Process.Test, Red } {
+        std.sys.Fs.make_dir_all("/e")?
+        std.sys.write_text("/respuesta", "{\"hasta\":100,\"videos\":[]}")?
+        assert salen(r, cfg, mut cuenta)
+        std.sys.Fs.remove("/respuesta")?
+        assert !salen(r, cfg, mut cuenta)
+        std.sys.write_text("/respuesta", "{\"hasta\":200,\"videos\":[${std.json.encode(novedad(ID, "T", 1, []))},${std.json.encode(novedad(OTRO, "U", 1, []))}]}")?
+        provide { Apagado } { assert !salen(r, cfg, mut cuenta) }
+        provide { Escritorio } {
+            assert salen(r, cfg, mut cuenta)
+            std.sys.write_text("/respuesta", "{\"hasta\":300,\"videos\":[]}")?
+            assert salen(r, cfg, mut cuenta)
+            assert salen(r, Config { avisos: false, ..cfg.clone() }, mut cuenta)
+        }
+        let ruta = "https://s.example/api/novedades"
+        assert std.sys.Fs.read_text("/pedidas")? == "$ruta\n$ruta?desde=100\n$ruta?desde=100\n$ruta?desde=100\n$ruta?desde=200\n"
+        let avisos = std.sys.Fs.read_text("/avisos")?.lines()
+        assert avisos.len() == 2
+        assert avisos[0].ends_with("|1 persona vio «T»||--exec|xdg-open|https://s.example/biblioteca/$ID")
+    }
+}
