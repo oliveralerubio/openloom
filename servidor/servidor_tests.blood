@@ -376,7 +376,7 @@ test "el texto que llega tarde no devuelve lo quitado" {
 test "una edición que falla deja el video entero y se le dice a la dueña hasta que una salga bien" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
-        let aviso = "class=\"aviso-estado\" role=\"alert\""
+        let aviso = "No se pudieron aplicar los cambios"
         assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
         std.sys.write_text("/datos/videos/$id.mp4", "malo")?
         let antes = textos(id)?
