@@ -312,7 +312,7 @@ test "el texto que llega tarde no devuelve lo recortado" {
 test "un recorte que falla se le dice a la dueña hasta que uno salga bien" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
-        let aviso = "No se pudo recortar"
+        let aviso = "No se pudieron aplicar los cambios"
         assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
         std.sys.write_text("/datos/videos/$id.mp4", "malo")?
         recortar_ya(id, 5, 12)?

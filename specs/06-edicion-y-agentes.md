@@ -30,6 +30,14 @@ Una sola operación, `Edicion { quitar, tapar }`, sustituye a recortar. Todos lo
 - Cada edición se apunta y se repite sobre el texto que llegue después.
 - Si falla, el video vuelve entero y los ajustes lo dicen.
 
+## El editor
+
+- Una pulsación en una palabra la marca y lleva el video ahí; arrastrando o con Mayúsculas se marca un trozo. Lo quitado sigue a la vista, tachado, y al pulsarlo vuelve todo lo que se quitó con ello.
+- Un corte llega hasta la palabra siguiente si empieza a 0,5 s o menos. Si no, acaba 0,15 s después de lo quitado.
+- Solo cuentan las pausas de 1 s o más, y de cada una queda 0,25 s a cada lado. Si pasan de 500 cortes, se quitan las más largas.
+- «Ver cómo queda» empieza 2 s antes de donde está el video, para oír cómo pega el corte.
+- Sin palabras se marcan frases enteras. Sin texto se corta por el tiempo.
+
 ## El texto
 
 `whisper-cli` da la hora de cada palabra y conserva las muletillas. Usa el modelo que ya tiene `voxtype`. Si no está instalado se transcribe como antes, sin palabras: se corta por la cinta. `Texto` suma `palabras` y `silencios`; un `openloom` anterior no los manda.

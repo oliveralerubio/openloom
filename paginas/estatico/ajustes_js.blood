@@ -1,13 +1,15 @@
 namespace paginas
 
 priv const AJUSTES_JS: str = r##"
-import { $, $$, avisar, confirmar, confirmarBorrado, esperarCambio, intentar, pedir, reloj } from "./comun.js";
+import { $, $$, avisar, confirmar, confirmarBorrado, esperarCambio, intentar, pedir } from "./comun.js";
+import { prepararEditor } from "./editor.js";
 import { montar } from "./reproductor.js";
 
 const pagina = $(".ajustes");
 const ruta = `/api/videos/${pagina.dataset.id}`;
 const raiz = $(".reproductor");
 const reproductor = raiz && montar(raiz);
+const editor = reproductor && $(".editor") && prepararEditor(reproductor, ruta);
 
 esperarCambio(pagina.dataset.id, pagina.dataset.estado);
 
@@ -142,7 +144,7 @@ async function quitarInvitado(boton) {
 
 async function borrarVideo(boton) {
   if (!(await confirmarBorrado(boton.dataset.titulo))) return;
-  intentar(boton, async () => { await pedir("DELETE", ruta); location.replace("/biblioteca"); });
+  intentar(boton, async () => { await pedir("DELETE", ruta); editor?.olvidar(); location.replace("/biblioteca"); });
 }
 
 async function borrarComentario(boton) {
@@ -155,71 +157,5 @@ async function borrarComentario(boton) {
     if (!$(".comentario", seccion)) seccion.remove();
     avisar("Comentario borrado");
   });
-}
-
-const recorte = $(".recorte");
-if (recorte && reproductor) prepararRecorte(reproductor);
-
-function prepararRecorte({ video, cinta, ir }) {
-  const { desde, hasta } = recorte.elements;
-  const fin = Number(hasta.max);
-  const enviar = $(".principal", recorte);
-  let probando = false;
-
-  function pintar() {
-    const a = Number(desde.value);
-    const b = Number(hasta.value);
-    $(".desde-reloj").textContent = reloj(a);
-    $(".hasta-reloj").textContent = reloj(b);
-    $(".queda").textContent = reloj(b - a);
-    desde.setAttribute("aria-valuetext", reloj(a));
-    hasta.setAttribute("aria-valuetext", reloj(b));
-    cinta.style.setProperty("--desde", a / fin);
-    cinta.style.setProperty("--hasta", b / fin);
-    enviar.disabled = a === 0 && b === fin;
-  }
-
-  function mover(campo) {
-    if (campo === desde) desde.value = Math.min(Number(desde.value), Number(hasta.value) - 1);
-    else hasta.value = Math.max(Number(hasta.value), Number(desde.value) + 1);
-    pintar();
-  }
-
-  for (const campo of [desde, hasta]) {
-    campo.addEventListener("input", () => {
-      mover(campo);
-      video.pause();
-      ir(Number(campo.value));
-    });
-  }
-  for (const boton of $$("[data-aqui]", recorte)) {
-    boton.addEventListener("click", () => {
-      const campo = recorte.elements[boton.dataset.aqui];
-      campo.value = campo === desde ? Math.floor(video.currentTime) : Math.ceil(video.currentTime);
-      mover(campo);
-    });
-  }
-
-  $("[data-hacer-recorte=ver]").addEventListener("click", () => {
-    ir(Number(desde.value));
-    probando = true;
-    video.play().catch(() => {});
-  });
-  video.addEventListener("pause", () => { probando = false; });
-  video.addEventListener("timeupdate", () => {
-    if (probando && video.currentTime >= Number(hasta.value)) video.pause();
-  });
-
-  recorte.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const limites = { desde: Number(desde.value), hasta: Number(hasta.value) };
-    const si = await confirmar({
-      titulo: "¿Recortar el video?",
-      texto: `Quedará de ${reloj(limites.desde)} a ${reloj(limites.hasta)}. Lo demás se borra del servidor; el original sigue en tu PC.`,
-      si: "Recortar",
-    });
-    if (si) intentar(enviar, async () => { await pedir("POST", `${ruta}/recortar`, limites); location.reload(); });
-  });
-  pintar();
 }
 "##

@@ -55,7 +55,7 @@ test "ningún texto de fuera se convierte en etiquetas" {
         comentarios: [nucleo.Comentario { n: 1, autor: MALO, texto: MALO, segundo: 1, creado: AHORA }],
         reacciones: [nucleo.Reaccion { emoji: MALO, segundo: 1, veces: 1 }],
     }
-    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: [MALO], invitados: [nucleo.Invitado { n: 1, correo: MALO, visto: .None, segundo: 0 }], con_correo: true }
+    let ficha = Ficha { video: v.clone(), capitulos: vista.capitulos.clone(), comentarios: vista.comentarios.clone(), visitas: [], con_subtitulos: true, recorte_fallido: false, espacios: [MALO], invitados: [nucleo.Invitado { n: 1, correo: MALO, visto: .None, segundo: 0 }], con_correo: true, frases: [nucleo.Frase { desde_ms: 0, hasta_ms: 1000, texto: MALO }], palabras: [nucleo.Palabra { desde_ms: 0, hasta_ms: 500, texto: MALO, muletilla: true }] }
     let estante = Estante { videos: [v.clone()], espacios: [MALO], espacio: MALO, buscar: MALO }
     let vacio = Estante { videos: [], espacios: [MALO], espacio: MALO, buscar: MALO }
     let paginas_malas: Vec<str> = [
@@ -112,7 +112,7 @@ test "mientras no está listo se espera en vez de enseñar el reproductor" {
         }
         let duena = pagina_ajustes(una_ficha(nucleo.Video { estado: estado.clone(), ..un_video() }), BASE, AHORA)
         assert !duena.contains("<video")
-        assert !duena.contains("class=\"recorte\"")
+        assert !duena.contains("class=\"editor\"")
         assert duena.contains("Borrar el video")
     }
 }
@@ -155,6 +155,27 @@ test "una biblioteca vacía dice qué hacer" {
     assert pagina_biblioteca(espacio, BASE, AHORA).contains("No hay videos en personal")
 }
 
+test "el editor recibe las palabras y los silencios, y sin texto deja cortar por el tiempo" {
+    let ficha = Ficha {
+        palabras: [nucleo.Palabra { desde_ms: 1000, hasta_ms: 1200, texto: "eh", muletilla: true }]
+        silencios: [nucleo.Tramo { desde_ms: 2000, hasta_ms: 5000 }]
+        ..una_ficha(un_video())
+    }
+    let p = pagina_ajustes(ficha, BASE, AHORA)
+    let partes: Vec<str> = ["data-fin=\"65500\"", "&quot;muletilla&quot;:true", "&quot;desde_ms&quot;:2000,&quot;hasta_ms&quot;:5000", "class=\"palabras\"", "Usar el momento actual"]
+    for parte in partes { assert p.contains(parte) }
+    let sin_texto = pagina_ajustes(una_ficha(un_video()), BASE, AHORA)
+    assert sin_texto.contains("no tiene texto")
+    assert sin_texto.contains("Usar el momento actual")
+    assert !sin_texto.contains("class=\"palabras\"")
+}
+
+test "los ajustes copian el texto para un agente" {
+    let texto = "Lee $BASE/$ID/agente: es una grabación de mi pantalla con lo que dije y capturas de cada momento. Haz lo que pido ahí."
+    assert texto_para_agente("$BASE/$ID") == texto
+    assert pagina_ajustes(una_ficha(un_video()), BASE, AHORA).contains("data-copiar=\"$texto\"")
+}
+
 test "las visitas dicen hasta dónde vieron" {
     let visitas_hechas: Vec<nucleo.Visita> = [
         nucleo.Visita { creada: AHORA, segundo: 10 }, nucleo.Visita { creada: AHORA, segundo: 40 }, nucleo.Visita { creada: AHORA, segundo: 65 },
@@ -173,7 +194,7 @@ test "fechas y plazos en español" {
 }
 
 test "los archivos estáticos salen por su nombre" {
-    for nombre in ["comun.js", "reproductor.js", "video.js", "clave.js", "invitados.js", "biblioteca.js", "ajustes.js"] {
+    for nombre in ["comun.js", "reproductor.js", "video.js", "clave.js", "invitados.js", "biblioteca.js", "ajustes.js", "editor.js"] {
         let .Some(a) = estatico(nombre) else { fail std.NotFound {} }
         assert a.tipo == "text/javascript; charset=utf-8"
         assert a.bytes.len() > 100

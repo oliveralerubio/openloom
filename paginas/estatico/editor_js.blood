@@ -1,0 +1,885 @@
+namespace paginas
+
+priv const EDITOR_JS: str = r##"
+import { $, $$, avisar, confirmar, pedir, reloj } from "./comun.js";
+
+// Milisegundos.
+const PAUSA_MIN = 1000;
+const PAUSA_QUEDA = 250;
+// Si la palabra siguiente está así de cerca, el corte llega hasta ella: no queda media sílaba suelta.
+const HUECO_CORTO = 500;
+const COLA = 150;
+const QUEDA_MIN = 1000;
+const REPASO = 2000;
+
+const CORTES_MAX = 500;
+const ZONAS_MAX = 20;
+// Milésimas del cuadro.
+const ZONA_MIN = 20;
+const ZONA_NUEVA = { ancho: 300, alto: 150 };
+const PASO = 10;
+const FLECHAS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+const NOMBRES = { silencio: ["silencio", "silencios"], muletilla: ["muletilla", "muletillas"] };
+
+const entre = (n, min, max) => Math.min(max, Math.max(min, n));
+const decimas = (ms) => `${reloj(ms / 1000)},${Math.floor(ms / 100) % 10}`;
+function segundos(ms) {
+  if (ms < 9950) return `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+const suma = (tramos) => tramos.reduce((total, t) => total + t.hasta - t.desde, 0);
+
+export function prepararEditor({ video, cinta, ir, alMoverse }, ruta) {
+  const editor = $(".editor");
+  const FIN = Number(editor.dataset.fin);
+  const { fichas, hayPalabras, hayTexto } = leerFichas(editor.dataset);
+
+  // Todo lo que se ve sale de `estado`. `quitadas` va de la posición de una ficha a su marca: las que
+  // se quitaron de una vez comparten la misma, y así vuelven juntas.
+  let estado = { inicio: 0, final: FIN, trozos: [], quitadas: new Map(), zonas: [] };
+  const historia = [];
+  let ultimoGesto = null;
+  let numero = 0;
+
+  const momento = () => entre(Math.round(video.currentTime * 1000), 0, FIN);
+  const irA = (ms) => ir(ms / 1000);
+
+  // Los cortes
+
+  function porTexto(quitadas) {
+    const tramos = [];
+    for (let i = 0; i < fichas.length; i += 1) {
+      if (!quitadas.has(i)) continue;
+      const a = i;
+      while (quitadas.has(i + 1)) i += 1;
+      tramos.push(tramoDe(a, i));
+    }
+    return tramos;
+  }
+
+  function tramoDe(a, b) {
+    const primera = fichas[a];
+    const desde = primera.tipo === "silencio" ? primera.desde + PAUSA_QUEDA : primera.desde;
+    let hasta = 0;
+    let dicha = null;
+    for (const ficha of fichas.slice(a, b + 1)) {
+      if (ficha.tipo === "silencio") hasta = Math.max(hasta, ficha.hasta - PAUSA_QUEDA);
+      else dicha = ficha;
+    }
+    if (dicha) {
+      let siguiente = b + 1;
+      while (fichas[siguiente]?.tipo === "silencio") siguiente += 1;
+      const tope = fichas[siguiente]?.desde ?? FIN;
+      hasta = Math.max(hasta, tope - dicha.hasta <= HUECO_CORTO ? tope : dicha.hasta + COLA);
+    }
+    return { desde: a === 0 && desde <= HUECO_CORTO ? 0 : desde, hasta: Math.min(hasta, FIN) };
+  }
+
+  const porTiempo = (e) => [{ desde: 0, hasta: e.inicio }, ...e.trozos, { desde: e.final, hasta: FIN }];
+
+  function cortesDe(e) {
+    const juntos = [];
+    const todos = [...porTexto(e.quitadas), ...porTiempo(e)].filter((t) => t.hasta > t.desde);
+    for (const { desde, hasta } of todos.sort((a, b) => a.desde - b.desde)) {
+      const anterior = juntos.at(-1);
+      if (anterior && desde <= anterior.hasta) anterior.hasta = Math.max(anterior.hasta, hasta);
+      else juntos.push({ desde, hasta });
+    }
+    return juntos;
+  }
+
+  let cortes = [];
+
+  // Cambiar
+
+  function queImpide(nuevo) {
+    const tramos = cortesDe(nuevo);
+    if (tramos.length > CORTES_MAX) return `Caben ${CORTES_MAX} cortes a la vez. Aplica estos y sigue después.`;
+    if (FIN - suma(tramos) < QUEDA_MIN) return "Tiene que quedar al menos 1 segundo de video.";
+    return "";
+  }
+
+  // Los cambios seguidos con el mismo `gesto`, como arrastrar, se deshacen de una vez.
+  function cambiar(cambio, gesto = null) {
+    const nuevo = { ...estado, ...cambio };
+    const impide = queImpide(nuevo);
+    if (impide) {
+      avisar(impide);
+    } else {
+      if (!gesto || gesto !== ultimoGesto) historia.push(estado);
+      ultimoGesto = gesto;
+      estado = nuevo;
+    }
+    pintar();
+    return !impide;
+  }
+
+  function deshacer() {
+    if (!historia.length) return;
+    estado = historia.pop();
+    ultimoGesto = null;
+    pintar();
+  }
+
+  document.addEventListener("pointerdown", () => { ultimoGesto = null; }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() !== "z" || e.shiftKey || !(e.ctrlKey || e.metaKey)) return;
+    if (e.target.closest("input:not([type=range]), textarea, dialog")) return;
+    e.preventDefault();
+    deshacer();
+  });
+
+  // Pintar
+
+  const queda = $(".queda", editor);
+  const accion = Object.fromEntries($$("[data-edicion]:not([data-punta])", editor).map((b) => [b.dataset.edicion, b]));
+  const banda = $(".banda", cinta);
+  const pendiente = marcaEnCinta("quitado pendiente");
+  pendiente.hidden = true;
+  let trozoDesde = null;
+
+  function marcaEnCinta(clase) {
+    const marca = document.createElement("span");
+    marca.className = clase;
+    banda.append(marca);
+    return marca;
+  }
+
+  function ponerEnCinta(marca, { desde, hasta }) {
+    marca.style.setProperty("--en", desde / FIN);
+    marca.style.setProperty("--largo", (hasta - desde) / FIN);
+  }
+
+  function pintar() {
+    cortes = cortesDe(estado);
+    const cambia = cortes.length > 0 || estado.zonas.length > 0;
+    const quitado = suma(cortes);
+    const dice = [`Queda en ${reloj(Math.round((FIN - quitado) / 1000))}.`];
+    if (quitado) dice.push(`Quitas ${segundos(quitado)}.`);
+    if (estado.zonas.length) dice.push(estado.zonas.length === 1 ? "Tapas 1 zona." : `Tapas ${estado.zonas.length} zonas.`);
+    const texto = cambia ? dice.join(" ") : "Sin cambios.";
+    if (queda.textContent !== texto) queda.textContent = texto;
+    editor.classList.toggle("con-cambios", cambia);
+    accion.deshacer.disabled = !historia.length;
+    accion.ver.disabled = !cambia;
+    accion.aplicar.disabled = !cambia;
+
+    const hechas = $$(".quitado:not(.pendiente)", banda);
+    cortes.forEach((corte, i) => ponerEnCinta(hechas[i] ?? marcaEnCinta("quitado"), corte));
+    for (const sobra of hechas.slice(cortes.length)) sobra.remove();
+
+    pintarRapidos();
+    pintarPuntas();
+    pintarTrozos();
+    pintarTexto();
+    pintarZonas();
+  }
+
+  // Una fila o una zona por cada elemento, sin rehacer las que ya están: tienen el foco o el dedo encima.
+  function conciliar(donde, cosas, crear, poner) {
+    const hay = new Map([...donde.children].map((nodo) => [Number(nodo.dataset.n), nodo]));
+    cosas.forEach((cosa, i) => {
+      let nodo = hay.get(cosa.n);
+      hay.delete(cosa.n);
+      if (!nodo) {
+        nodo = crear(cosa);
+        nodo.dataset.n = cosa.n;
+        donde.append(nodo);
+      }
+      poner(nodo, cosa, i);
+    });
+    for (const nodo of hay.values()) nodo.remove();
+  }
+
+  function boton(clase, texto, alPulsar) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = clase;
+    b.textContent = texto;
+    b.addEventListener("click", alPulsar);
+    return b;
+  }
+
+  // Silencios y muletillas
+
+  const deTipo = (tipo) => fichas.flatMap((f, i) => (f.tipo === tipo ? [i] : []));
+
+  function prepararRapido(tipo, sinDatos, ninguna) {
+    const todas = deTipo(tipo);
+    const [una, varias] = NOMBRES[tipo];
+    const ahorro = suma(porTexto(new Map(todas.map((i) => [i, tipo]))));
+    $("small", accion[tipo]).textContent = todas.length
+      ? `${todas.length} ${todas.length === 1 ? una : varias}, ${segundos(ahorro)}`
+      : sinDatos || ninguna;
+    accion[tipo].disabled = !todas.length;
+    const puestas = () => todas.filter((i) => estado.quitadas.get(i)?.origen === tipo);
+    accion[tipo].addEventListener("click", () => {
+      const quitadas = new Map(estado.quitadas);
+      const antes = puestas();
+      if (antes.length) {
+        for (const i of antes) quitadas.delete(i);
+        cambiar({ quitadas });
+        return;
+      }
+      const largo = (i) => fichas[i].hasta - fichas[i].desde;
+      const faltan = todas.filter((i) => !quitadas.has(i)).sort((a, b) => largo(b) - largo(a));
+      const caben = faltan.slice(0, CORTES_MAX - cortes.length);
+      if (!caben.length) {
+        avisar(faltan.length ? `Caben ${CORTES_MAX} cortes a la vez. Aplica estos y sigue después.` : "Ya están quitados.");
+        return;
+      }
+      for (const i of caben) quitadas.set(i, { origen: tipo });
+      if (cambiar({ quitadas }) && caben.length < faltan.length) {
+        avisar(`Caben ${CORTES_MAX} cortes a la vez: se quitan los ${caben.length} más largos. Aplica y vuelve a pulsar para el resto.`);
+      }
+    });
+    return () => accion[tipo].setAttribute("aria-pressed", puestas().length > 0);
+  }
+
+  const rapidos = [
+    prepararRapido("silencio", hayPalabras || fichas.some((f) => f.tipo === "silencio") ? "" : "Este video no trae sus silencios", "No hay silencios de más de 1 s"),
+    prepararRapido("muletilla", hayPalabras ? "" : "Falta la hora de cada palabra", "No hay «eh» ni «mmm»"),
+  ];
+  function pintarRapidos() {
+    for (const rapido of rapidos) rapido();
+  }
+
+  // Por el texto
+
+  const lista = $(".palabras", editor);
+  const hoja = $(".hojear", editor);
+  const quitarMarcado = $(".quitar-marcado", editor);
+  const nodos = hayTexto ? escribir() : [];
+  let marcado = null;
+  let sonando = null;
+
+  function escribir() {
+    const hechos = [];
+    let parrafo;
+    let letras = Infinity;
+    fichas.forEach((ficha, i) => {
+      const anterior = fichas[i - 1];
+      const cierra = anterior?.tipo === "silencio" || (letras > 280 && /[.?!…]$/.test(anterior?.texto));
+      if (cierra || letras > 600) {
+        parrafo = document.createElement("div");
+        parrafo.className = "parrafo";
+        parrafo.setAttribute("role", "group");
+        parrafo.setAttribute("aria-label", `Desde ${reloj(ficha.desde / 1000)}`);
+        const hora = document.createElement("span");
+        hora.className = "cuando";
+        hora.setAttribute("aria-hidden", "true");
+        hora.textContent = reloj(ficha.desde / 1000);
+        const dicho = document.createElement("div");
+        parrafo.append(hora, dicho);
+        lista.append(parrafo);
+        parrafo = dicho;
+        letras = 0;
+      }
+      const nodo = document.createElement("span");
+      nodo.className = `ficha-texto ${ficha.tipo}`;
+      nodo.dataset.i = i;
+      nodo.setAttribute("role", "option");
+      nodo.setAttribute("aria-selected", "false");
+      nodo.textContent = ficha.tipo === "silencio" ? `pausa ${segundos(ficha.hasta - ficha.desde)}` : ficha.texto;
+      if (ficha.tipo === "muletilla") nodo.setAttribute("aria-label", `${ficha.texto}, muletilla`);
+      // El espacio va dentro: así lo marcado se ve seguido.
+      if (ficha.tipo === "silencio") parrafo.append(nodo, " ");
+      else {
+        nodo.append(" ");
+        parrafo.append(nodo);
+      }
+      letras += nodo.textContent.length;
+      hechos.push({ nodo, fuera: false });
+    });
+    if (hechos.length) hechos[0].nodo.tabIndex = 0;
+    return hechos;
+  }
+
+  const medio = (ficha) => (ficha.desde + ficha.hasta) / 2;
+  const cubre = (tramo, ficha) => tramo.desde <= medio(ficha) && medio(ficha) < tramo.hasta;
+
+  function pintarTexto() {
+    const tiempos = porTiempo(estado);
+    nodos.forEach((n, i) => {
+      const fuera = estado.quitadas.has(i) || tiempos.some((t) => cubre(t, fichas[i]));
+      if (fuera === n.fuera) return;
+      n.fuera = fuera;
+      n.nodo.classList.toggle("fuera", fuera);
+      if (fuera) n.nodo.setAttribute("aria-description", "Quitada");
+      else n.nodo.removeAttribute("aria-description");
+    });
+    if (marcado) ponerBoton();
+  }
+
+  const limites = ({ ancla, hacia }) => [Math.min(ancla, hacia), Math.max(ancla, hacia)];
+
+  function marcar(nuevo) {
+    const pone = (rango, si) => {
+      if (!rango) return;
+      const [a, b] = limites(rango);
+      for (let i = a; i <= b; i += 1) {
+        nodos[i].nodo.classList.toggle("marcada", si);
+        nodos[i].nodo.setAttribute("aria-selected", si);
+      }
+    };
+    pone(marcado, false);
+    pone(nuevo, true);
+    marcado = nuevo;
+    quitarMarcado.hidden = !marcado || Boolean(arrastre);
+    if (marcado) ponerBoton();
+  }
+
+  const todoFuera = () => {
+    const [a, b] = limites(marcado);
+    return nodos.slice(a, b + 1).every((n) => n.fuera);
+  };
+
+  function ponerBoton() {
+    quitarMarcado.textContent = todoFuera() ? "Devolver" : "Quitar";
+    if (quitarMarcado.hidden) return;
+    const caja = hoja.getBoundingClientRect();
+    const ultima = [...nodos[limites(marcado)[1]].nodo.getClientRects()].at(-1);
+    const x = entre(ultima.left - caja.left, 8, hoja.clientWidth - quitarMarcado.offsetWidth - 8);
+    quitarMarcado.style.setProperty("--x", `${x}px`);
+    quitarMarcado.style.setProperty("--y", `${ultima.bottom - caja.top + hoja.scrollTop + 4}px`);
+  }
+
+  function enfocar(i, opciones) {
+    for (const n of $$("[tabindex]", lista)) n.removeAttribute("tabindex");
+    nodos[i].nodo.tabIndex = 0;
+    nodos[i].nodo.focus(opciones);
+  }
+
+  function devolver(a, b, quitadas) {
+    const vuelven = fichas.slice(a, b + 1);
+    const libre = (tramo) => !vuelven.some((f) => cubre(tramo, f));
+    cambiar({
+      quitadas,
+      inicio: libre({ desde: 0, hasta: estado.inicio }) ? estado.inicio : 0,
+      final: libre({ desde: estado.final, hasta: FIN }) ? estado.final : FIN,
+      trozos: estado.trozos.filter(libre),
+    });
+  }
+
+  function devolverGrupo(i) {
+    const marca = estado.quitadas.get(i);
+    devolver(i, i, new Map([...estado.quitadas].filter(([, suya]) => suya !== marca)));
+  }
+
+  function resolverMarcado() {
+    const [a, b] = limites(marcado);
+    const quitadas = new Map(estado.quitadas);
+    if (todoFuera()) {
+      for (let i = a; i <= b; i += 1) quitadas.delete(i);
+      devolver(a, b, quitadas);
+    } else {
+      const marca = { origen: "texto" };
+      for (let i = a; i <= b; i += 1) quitadas.set(i, marca);
+      cambiar({ quitadas });
+    }
+    const { hacia } = marcado;
+    marcar(null);
+    enfocar(hacia, { preventScroll: true });
+  }
+
+  function tocar(i, extender) {
+    if (extender && marcado) marcar({ ancla: marcado.ancla, hacia: i });
+    else if (nodos[i].fuera) {
+      marcar(null);
+      devolverGrupo(i);
+    } else marcar({ ancla: i, hacia: i });
+    enfocar(i, { preventScroll: true });
+    irA(fichas[i].desde);
+  }
+
+  let arrastre = null;
+  const fichaEn = (x, y) => {
+    const nodo = document.elementFromPoint(x, y)?.closest(".ficha-texto");
+    return nodo ? Number(nodo.dataset.i) : null;
+  };
+
+  function seguirArrastre() {
+    if (!arrastre) return;
+    const caja = hoja.getBoundingClientRect();
+    const { x, y } = arrastre;
+    const paso = y < caja.top + 16 ? -8 : y > caja.bottom - 16 ? 8 : 0;
+    if (paso && arrastre.movido) hoja.scrollTop += paso;
+    const i = fichaEn(entre(x, caja.left + 1, caja.right - 20), entre(y, caja.top + 2, caja.bottom - 2));
+    if (i !== null && (arrastre.movido || i !== arrastre.desde) && i !== (arrastre.movido && marcado?.hacia)) {
+      arrastre.movido = true;
+      marcar({ ancla: arrastre.desde, hacia: i });
+    }
+    requestAnimationFrame(seguirArrastre);
+  }
+
+  if (hayTexto) {
+    lista.addEventListener("pointerdown", (e) => {
+      const nodo = e.target.closest(".ficha-texto");
+      if (!nodo || e.button !== 0) return;
+      e.preventDefault();
+      arrastre = { desde: Number(nodo.dataset.i), x: e.clientX, y: e.clientY, movido: false };
+      lista.setPointerCapture(e.pointerId);
+      requestAnimationFrame(seguirArrastre);
+    });
+    lista.addEventListener("pointermove", (e) => {
+      if (arrastre) Object.assign(arrastre, { x: e.clientX, y: e.clientY });
+    });
+    lista.addEventListener("pointerup", (e) => {
+      if (!arrastre) return;
+      const { desde, movido } = arrastre;
+      arrastre = null;
+      if (movido) {
+        marcar(marcado);
+        enfocar(marcado.hacia, { preventScroll: true });
+        irA(fichas[limites(marcado)[0]].desde);
+      } else tocar(desde, e.shiftKey);
+    });
+    lista.addEventListener("pointercancel", () => {
+      if (arrastre?.movido) marcar(null);
+      arrastre = null;
+    });
+    // Un lector de pantalla pulsa sin puntero.
+    lista.addEventListener("click", (e) => {
+      const nodo = e.target.closest(".ficha-texto");
+      if (nodo && e.detail === 0) tocar(Number(nodo.dataset.i), e.shiftKey);
+    });
+    lista.addEventListener("keydown", (e) => {
+      const nodo = e.target.closest(".ficha-texto");
+      if (!nodo || e.ctrlKey || e.metaKey || e.altKey) return;
+      const i = Number(nodo.dataset.i);
+      if (["Enter", "Delete", "Backspace"].includes(e.key)) {
+        e.preventDefault();
+        if (!marcado && nodos[i].fuera) devolverGrupo(i);
+        else {
+          if (!marcado) marcar({ ancla: i, hacia: i });
+          resolverMarcado();
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        marcar(null);
+        return;
+      }
+      const otra = vecina(i, e.key);
+      if (otra === null) return;
+      e.preventDefault();
+      marcar(e.shiftKey ? { ancla: marcado?.ancla ?? i, hacia: otra } : null);
+      enfocar(otra);
+      irA(fichas[otra].desde);
+    });
+    quitarMarcado.addEventListener("click", resolverMarcado);
+  }
+
+  function vecina(i, tecla) {
+    if (tecla === "Home") return 0;
+    if (tecla === "End") return nodos.length - 1;
+    const [dx, dy] = FLECHAS[tecla] ?? [0, 0];
+    if (dx) return entre(i + dx, 0, nodos.length - 1);
+    return dy ? enOtraLinea(i, dy) : null;
+  }
+
+  function enOtraLinea(i, paso) {
+    const aqui = nodos[i].nodo.getBoundingClientRect();
+    let linea = null;
+    let mejor = i;
+    let cerca = Infinity;
+    for (let k = i + paso; nodos[k]; k += paso) {
+      const caja = nodos[k].nodo.getBoundingClientRect();
+      if (Math.abs(caja.top - aqui.top) < 8) continue;
+      if (linea !== null && Math.abs(caja.top - linea) > 8) break;
+      linea = caja.top;
+      const lejos = Math.abs(caja.left - aqui.left);
+      if (lejos < cerca) [cerca, mejor] = [lejos, k];
+    }
+    return mejor;
+  }
+
+  let aMano = 0;
+  for (const suceso of ["wheel", "touchmove", "keydown", "pointerdown"]) {
+    hoja?.addEventListener(suceso, () => { aMano = Date.now(); }, { passive: true });
+  }
+  function seguirVoz(ms) {
+    let [a, b] = [0, nodos.length];
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (fichas[m].desde <= ms + 20) a = m + 1;
+      else b = m;
+    }
+    const nodo = nodos[a - 1]?.nodo;
+    if (nodo === sonando) return;
+    sonando?.classList.remove("sonando");
+    nodo?.classList.add("sonando");
+    sonando = nodo;
+    if (!nodo || video.paused || Date.now() - aMano < 5000) return;
+    const desvio = nodo.getBoundingClientRect().top - hoja.getBoundingClientRect().top;
+    if (desvio < 0 || desvio > hoja.clientHeight * 0.7) hoja.scrollTop += desvio - hoja.clientHeight / 3;
+  }
+
+  // Por el tiempo
+
+  const puntas = { inicio: $("#inicio"), final: $("#final") };
+
+  function pintarPuntas() {
+    for (const [cual, campo] of Object.entries(puntas)) {
+      campo.value = Math.ceil(estado[cual] / 1000);
+      campo.setAttribute("aria-valuetext", decimas(estado[cual]));
+      $("output", campo.parentElement).textContent = decimas(estado[cual]);
+    }
+  }
+
+  function moverPunta(cual, ms, gesto) {
+    const valor = cual === "inicio" ? entre(ms, 0, estado.final - QUEDA_MIN) : entre(ms, estado.inicio + QUEDA_MIN, FIN);
+    cambiar({ [cual]: valor }, gesto);
+  }
+
+  for (const [cual, campo] of Object.entries(puntas)) {
+    campo.addEventListener("input", () => {
+      moverPunta(cual, Number(campo.value) * 1000, cual);
+      video.pause();
+      irA(estado[cual]);
+    });
+  }
+  for (const aqui of $$("[data-punta]", editor)) {
+    aqui.addEventListener("click", () => moverPunta(aqui.dataset.punta, momento()));
+  }
+
+  function abrirTrozo(desde) {
+    trozoDesde = desde;
+    pendiente.hidden = desde === null;
+    accion["trozo-no"].hidden = desde === null;
+    accion.trozo.textContent = desde === null ? "Desde el momento actual" : "Hasta el momento actual";
+    $(".medio-dice", editor).textContent = desde === null
+      ? "Quitar un trozo del medio"
+      : `Desde ${decimas(desde)}. Lleva el video a donde acaba lo que sobra.`;
+    pintarPendiente(momento());
+  }
+  function pintarPendiente(ms) {
+    if (trozoDesde !== null) ponerEnCinta(pendiente, { desde: Math.min(trozoDesde, ms), hasta: Math.max(trozoDesde, ms) });
+  }
+  accion.trozo.addEventListener("click", () => {
+    const ahora = momento();
+    if (trozoDesde === null) {
+      abrirTrozo(ahora);
+      return;
+    }
+    if (Math.abs(ahora - trozoDesde) < 100) {
+      avisar("Lleva el video a donde acaba lo que sobra y pulsa otra vez.");
+      return;
+    }
+    numero += 1;
+    const trozo = { n: numero, desde: Math.min(trozoDesde, ahora), hasta: Math.max(trozoDesde, ahora) };
+    if (cambiar({ trozos: [...estado.trozos, trozo] })) abrirTrozo(null);
+  });
+  accion["trozo-no"].addEventListener("click", () => {
+    abrirTrozo(null);
+    accion.trozo.focus();
+  });
+
+  function pintarTrozos() {
+    conciliar($(".trozos", editor), estado.trozos, ({ n, desde, hasta }) => {
+      const fila = document.createElement("li");
+      const vuelve = boton("enlace", "Devolver", () => {
+        cambiar({ trozos: estado.trozos.filter((t) => t.n !== n) });
+        accion.trozo.focus();
+      });
+      const texto = `De ${decimas(desde)} a ${decimas(hasta)}`;
+      vuelve.setAttribute("aria-label", `Devolver el trozo ${texto.toLowerCase()}`);
+      fila.append(texto, vuelve);
+      return fila;
+    }, () => {});
+  }
+
+  // Tapar zonas
+
+  const cuadro = video.parentElement;
+  const capa = document.createElement("div");
+  capa.className = "zonas";
+  const pista = document.createElement("p");
+  pista.className = "zonas-pista";
+  pista.textContent = "Arrastra sobre lo que quieras tapar";
+  pista.hidden = true;
+  const cajas = document.createElement("div");
+  capa.append(cajas, pista);
+  video.after(capa);
+  let dibujando = false;
+
+  // La capa mide lo que la imagen, que puede ser menor que el video si le quedan bandas a los lados.
+  function medirCapa() {
+    const ancho = video.videoWidth || video.width;
+    const alto = video.videoHeight || video.height;
+    const escala = Math.min(video.clientWidth / ancho, video.clientHeight / alto);
+    capa.style.setProperty("--ancho", `${ancho * escala}px`);
+    capa.style.setProperty("--alto", `${alto * escala}px`);
+    capa.style.setProperty("--x", `${video.offsetLeft + (video.clientWidth - ancho * escala) / 2}px`);
+    capa.style.setProperty("--y", `${video.offsetTop + (video.clientHeight - alto * escala) / 2}px`);
+  }
+  new ResizeObserver(medirCapa).observe(video);
+  video.addEventListener("loadedmetadata", medirCapa);
+
+  function dibujar(si) {
+    dibujando = si;
+    capa.classList.toggle("dibujando", si);
+    pista.hidden = !si;
+    accion.tapar.setAttribute("aria-pressed", si);
+    $("small", accion.tapar).textContent = si ? "Arrastra sobre la imagen" : "Una cara, una clave";
+    if (!si) return;
+    video.pause();
+    video.closest(".reproductor").classList.remove("sin-empezar");
+    irA(momento());
+    cuadro.scrollIntoView({ block: "nearest" });
+  }
+
+  accion.tapar.addEventListener("click", (e) => {
+    if (estado.zonas.length === ZONAS_MAX) {
+      avisar(`Caben ${ZONAS_MAX} zonas a la vez. Aplica estas y sigue después.`);
+      return;
+    }
+    dibujar(!dibujando);
+    // Sin puntero no se puede arrastrar: la zona sale en el centro y se mueve con las flechas.
+    if (dibujando && e.detail === 0) {
+      nuevaZona(centrada(500, 500));
+      ultimoGesto = null;
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && dibujando) dibujar(false);
+  });
+
+  const milesimas = (e) => {
+    const caja = capa.getBoundingClientRect();
+    return [entre((e.clientX - caja.left) / caja.width, 0, 1) * 1000, entre((e.clientY - caja.top) / caja.height, 0, 1) * 1000];
+  };
+
+  // El rectángulo entre dos esquinas, en milésimas enteras y dentro del cuadro.
+  function rectangulo(ax, ay, bx, by) {
+    const ancho = Math.round(entre(Math.abs(bx - ax), ZONA_MIN, 1000));
+    const alto = Math.round(entre(Math.abs(by - ay), ZONA_MIN, 1000));
+    return { x: Math.round(entre(Math.min(ax, bx), 0, 1000 - ancho)), y: Math.round(entre(Math.min(ay, by), 0, 1000 - alto)), ancho, alto };
+  }
+  const centrada = (x, y) => mover({ ...ZONA_NUEVA, x: x - ZONA_NUEVA.ancho / 2, y: y - ZONA_NUEVA.alto / 2 }, 0, 0);
+  const mover = (z, dx, dy) => ({ ...z, x: Math.round(entre(z.x + dx, 0, 1000 - z.ancho)), y: Math.round(entre(z.y + dy, 0, 1000 - z.alto)) });
+
+  function ponerZona(n, cambio, gesto) {
+    return cambiar({ zonas: estado.zonas.map((z) => (z.n === n ? { ...z, ...cambio } : z)) }, gesto && `${gesto}${n}`);
+  }
+
+  function nuevaZona(forma) {
+    numero += 1;
+    const n = numero;
+    if (cambiar({ zonas: [...estado.zonas, { n, ...forma, desde: 0, hasta: FIN }] }, `zona${n}`)) enfocarZona(n);
+    dibujar(false);
+    return n;
+  }
+
+  function quitarZona(n) {
+    cambiar({ zonas: estado.zonas.filter((z) => z.n !== n) });
+    accion.tapar.focus({ preventScroll: true });
+  }
+
+  const enfocarZona = (n) => $(`[data-n="${n}"]`, cajas)?.focus({ preventScroll: true });
+
+  // Cada movimiento devuelve la forma nueva de la zona según dónde está el puntero.
+  function alArrastrar(e) {
+    const [x, y] = milesimas(e);
+    const caja = e.target.closest(".zona");
+    if (!caja) {
+      let n = null;
+      return (a, b) => {
+        if (n === null) n = nuevaZona(rectangulo(x, y, a, b));
+        else ponerZona(n, rectangulo(x, y, a, b), "zona");
+      };
+    }
+    const n = Number(caja.dataset.n);
+    const zona = estado.zonas.find((z) => z.n === n);
+    const esquina = e.target.dataset.esquina;
+    enfocarZona(n);
+    if (!esquina) return (a, b) => ponerZona(n, mover(zona, a - x, b - y), "zona");
+    const fijaX = esquina.includes("o") ? zona.x + zona.ancho : zona.x;
+    const fijaY = esquina.includes("n") ? zona.y + zona.alto : zona.y;
+    return (a, b) => ponerZona(n, rectangulo(fijaX, fijaY, a, b), "zona");
+  }
+
+  let arrastrada = null;
+  capa.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    video.pause();
+    arrastrada = { x: e.clientX, y: e.clientY, movida: false, mover: alArrastrar(e) };
+    capa.setPointerCapture(e.pointerId);
+  });
+  capa.addEventListener("pointermove", (e) => {
+    if (!arrastrada) return;
+    arrastrada.movida ||= Math.hypot(e.clientX - arrastrada.x, e.clientY - arrastrada.y) > 4;
+    if (arrastrada.movida) arrastrada.mover(...milesimas(e));
+  });
+  capa.addEventListener("pointerup", (e) => {
+    // Un toque sin arrastrar también la pone.
+    if (dibujando) nuevaZona(centrada(...milesimas(e)));
+    arrastrada = null;
+  });
+  capa.addEventListener("pointercancel", () => { arrastrada = null; });
+
+  cajas.addEventListener("keydown", (e) => {
+    const n = Number(e.target.dataset.n);
+    const zona = estado.zonas.find((z) => z.n === n);
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      quitarZona(n);
+    }
+    if (!FLECHAS[e.key] || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    const [dx, dy] = FLECHAS[e.key].map((d) => d * PASO);
+    const forma = e.shiftKey
+      ? { ancho: entre(zona.ancho + dx, ZONA_MIN, 1000 - zona.x), alto: entre(zona.alto + dy, ZONA_MIN, 1000 - zona.y) }
+      : mover(zona, dx, dy);
+    ponerZona(n, forma, "zona");
+  });
+
+  function crearCaja() {
+    const caja = document.createElement("div");
+    caja.className = "zona";
+    caja.tabIndex = 0;
+    caja.setAttribute("role", "group");
+    for (const esquina of ["no", "ne", "so", "se"]) {
+      const tirador = document.createElement("span");
+      tirador.dataset.esquina = esquina;
+      caja.append(tirador);
+    }
+    return caja;
+  }
+
+  function crearFila({ n }) {
+    const fila = document.createElement("li");
+    const ver = boton("enlace zona-nombre", "", () => {
+      irA(estado.zonas.find((z) => z.n === n).desde);
+      cuadro.scrollIntoView({ block: "nearest" });
+      enfocarZona(n);
+    });
+    const cuando = document.createElement("span");
+    cuando.className = "dato";
+    const desde = boton("enlace", "Tapar desde aquí", () => {
+      const ahora = Math.min(momento(), FIN - 100);
+      const zona = estado.zonas.find((z) => z.n === n);
+      ponerZona(n, { desde: ahora, hasta: zona.hasta > ahora ? zona.hasta : FIN });
+    });
+    const hasta = boton("enlace", "Tapar hasta aquí", () => {
+      const ahora = Math.max(momento(), 100);
+      const zona = estado.zonas.find((z) => z.n === n);
+      ponerZona(n, { desde: zona.desde < ahora ? zona.desde : 0, hasta: ahora });
+    });
+    fila.append(ver, cuando, desde, hasta, boton("enlace peligro", "Destapar", () => quitarZona(n)));
+    return fila;
+  }
+
+  function pintarZonas() {
+    conciliar(cajas, estado.zonas, crearCaja, (caja, zona, i) => {
+      caja.setAttribute("aria-label", `Zona ${i + 1}. Flechas para moverla, Mayúsculas y flechas para cambiar el tamaño, Suprimir para quitarla.`);
+      for (const lado of ["x", "y", "ancho", "alto"]) caja.style.setProperty(`--${lado}`, `${zona[lado] / 10}%`);
+    });
+    conciliar($(".zonas-lista", editor), estado.zonas, crearFila, (fila, zona, i) => {
+      const nombre = `Zona ${i + 1}`;
+      $(".zona-nombre", fila).textContent = nombre;
+      $(".dato", fila).textContent = zona.desde === 0 && zona.hasta === FIN ? "Todo el video" : `De ${decimas(zona.desde)} a ${decimas(zona.hasta)}`;
+      for (const b of $$("button:not(.zona-nombre)", fila)) b.setAttribute("aria-label", `${b.textContent}, ${nombre.toLowerCase()}`);
+    });
+    mostrarZonas(momento());
+  }
+
+  function mostrarZonas(ms) {
+    estado.zonas.forEach((zona, i) => { cajas.children[i].hidden = ms < zona.desde || ms > zona.hasta; });
+  }
+
+  // Ver cómo queda
+
+  let probando = false;
+
+  function probar(si) {
+    probando = si;
+    accion.ver.textContent = si ? "Parar" : "Ver cómo queda";
+  }
+
+  accion.ver.addEventListener("click", () => {
+    if (probando) {
+      video.pause();
+      return;
+    }
+    // Empieza un poco antes de donde está el video, para oír cómo pega el corte.
+    let desde = momento() >= FIN - 100 ? 0 : momento();
+    desde = Math.max(0, (cortes.find((c) => desde >= c.desde && desde <= c.hasta)?.desde ?? desde) - REPASO);
+    probar(true);
+    irA(desde);
+    cuadro.scrollIntoView({ block: "nearest" });
+    video.play().catch(() => probar(false));
+  });
+  video.addEventListener("pause", () => probar(false));
+
+  function saltarCorte(ms) {
+    const corte = cortes.find((c) => ms >= c.desde && ms < c.hasta - 20);
+    if (!corte) return;
+    if (corte.hasta < FIN) irA(corte.hasta);
+    else video.pause();
+  }
+
+  alMoverse((ahora) => {
+    const ms = Math.round(ahora * 1000);
+    if (probando) saltarCorte(ms);
+    pintarPendiente(ms);
+    mostrarZonas(ms);
+    seguirVoz(ms);
+  });
+
+  // Aplicar
+
+  const sinAplicar = (e) => { if (cortes.length || estado.zonas.length) e.preventDefault(); };
+  addEventListener("beforeunload", sinAplicar);
+  const olvidar = () => removeEventListener("beforeunload", sinAplicar);
+
+  accion.deshacer.addEventListener("click", deshacer);
+  accion.aplicar.addEventListener("click", async () => {
+    video.pause();
+    const quita = cortes.length > 0;
+    const tapa = estado.zonas.length > 0;
+    const que = quita && tapa ? "Lo que quitas y lo que hay debajo de las zonas" : quita ? "Lo que quitas" : "Lo que hay debajo de las zonas";
+    const si = await confirmar({
+      titulo: "¿Aplicar los cambios?",
+      texto: `El video quedará en ${reloj(Math.round((FIN - suma(cortes)) / 1000))}. ${que} se borra del servidor; el original sigue en tu PC.`,
+      si: "Aplicar",
+    });
+    if (!si) return;
+    accion.aplicar.disabled = true;
+    try {
+      await pedir("POST", `${ruta}/editar`, {
+        quitar: cortes.map(({ desde, hasta }) => ({ desde_ms: desde, hasta_ms: hasta })),
+        tapar: estado.zonas.map(({ x, y, ancho, alto, desde, hasta }) => ({ x, y, ancho, alto, desde_ms: desde, hasta_ms: hasta })),
+      });
+      olvidar();
+      location.reload();
+    } catch (fallo) {
+      avisar(fallo.message);
+      accion.aplicar.disabled = false;
+    }
+  });
+
+  dibujar(false);
+  pintar();
+  return { olvidar };
+}
+
+// Las palabras, o las frases si no se sabe la hora de cada palabra, con las pausas largas entre medias.
+function leerFichas(datos) {
+  const [frases, palabras, silencios] = [datos.frases, datos.palabras, datos.silencios].map((texto) => JSON.parse(texto));
+  const dichas = (palabras.length ? palabras : frases)
+    .map((d) => ({ desde: d.desde_ms, hasta: d.hasta_ms, texto: d.texto.trim(), tipo: d.muletilla ? "muletilla" : "palabra" }))
+    .filter((d) => d.texto);
+  const pausas = silencios
+    .map((s) => ({ desde: s.desde_ms, hasta: s.hasta_ms, tipo: "silencio" }))
+    .filter((s) => s.hasta - s.desde >= PAUSA_MIN);
+  return {
+    fichas: [...dichas, ...pausas].sort((a, b) => a.desde - b.desde),
+    hayPalabras: palabras.length > 0,
+    hayTexto: dichas.length > 0,
+  };
+}
+"##
