@@ -1,0 +1,70 @@
+# 06 · Editar por dentro, agentes y avisos
+
+**Meta:** arreglar una grabación sin repetirla, dársela a un agente y saber cuándo la ven.
+
+## Qué hace
+
+| Función | Cómo se usa |
+|---|---|
+| Quitar trozos | En los ajustes, marcas palabras del texto o un tramo de la cinta y desaparecen del video |
+| Silencios y muletillas | Un botón marca todos los silencios largos y otro los «eh» y «mmm». Se puede desmarcar cualquiera |
+| Tapar zonas | Dibujas un rectángulo sobre el video y eliges desde cuándo y hasta cuándo |
+| Rehacer | Un botón de los controles, mientras grabas: pausa y vuelve 5 s atrás por pulsación. Al seguir cuenta y grabas encima |
+| Voz limpia | El ruido de fondo se quita solo al preparar el video, si solo se grabó el micrófono |
+| Agentes | «Copiar para un agente» da un texto que cualquier agente entiende: lo dicho, con capturas y su hora |
+| Avisos | El PC avisa cuando alguien ve o comenta un video |
+
+Nada cambia hasta pulsar «Aplicar». Antes se puede ver cómo queda.
+
+## La edición
+
+Una sola operación, `Edicion { quitar, tapar }`, sustituye a recortar. Todos los tiempos son del video tal como está ahora; primero se tapa y luego se quita. La usan los ajustes y también rehacer, que manda sus trozos al cerrar la subida.
+
+- `Tramo { desde_ms, hasta_ms }`. `Tapado { x, y, ancho, alto, desde_ms, hasta_ms }`, con la zona en milésimas del ancho y del alto.
+- El servidor ordena y junta los tramos. Tiene que quedar al menos 1 s. Como mucho 500 tramos y 20 zonas.
+- Quitar solo por las puntas, sin tapar nada, no recomprime. Lo demás sí, con un fotograma clave por segundo y sin que el sonido se desfase.
+- **Lo quitado y lo tapado no quedan en el servidor**: ni en el video, ni en la miniatura, ni en las capturas, ni en el texto. Mientras se aplica, el video no se ve.
+- Tapar no se puede deshacer mirando el resultado: la zona se reduce a manchas de 40 px o más antes de suavizarla.
+- Los tiempos de frases, palabras, silencios, capítulos, comentarios, reacciones y visitas se mueven con el video. Comentarios y reacciones de un trozo quitado se borran.
+- Con palabras, una frase se queda con las que sobreviven. Sin ellas, se quita entera si pierde más de 0,5 s de voz. El resumen se vacía si se quitó algo dicho, no si solo fueron silencios o zonas.
+- Cada edición se apunta y se repite sobre el texto que llegue después.
+- Si falla, el video vuelve entero y los ajustes lo dicen.
+
+## El texto
+
+`whisper-cli` da la hora de cada palabra y conserva las muletillas. Usa el modelo que ya tiene `voxtype`. Si no está instalado se transcribe como antes, sin palabras: se corta por la cinta. `Texto` suma `palabras` y `silencios`; un `openloom` anterior no los manda.
+
+Las muletillas se marcan, no se borran: en los subtítulos no salen, en el editor sí.
+
+## Agentes
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /{id}/agente` | Markdown: título, resumen, y lo dicho con su hora, intercalado con el enlace de cada captura |
+| `GET /{id}/cuadro/{ms}` | JPEG de ese momento |
+
+- Pasan por la misma puerta que el video. La página lo anuncia con `<link rel="alternate" type="text/markdown">`.
+- Las capturas se hacen al preparar el video, no al pedirlas: una por cambio visible, al menos una cada 16 s y como mucho 60. Van repartidas si sobran.
+- No lleva comentarios: los escribe cualquiera y un agente podría obedecerlos.
+- `openloom agente [ID]` baja lo mismo a una carpeta del PC, con las imágenes, y dice su ruta. Sirve también para videos con clave o de invitados, y copia el texto para el agente.
+
+## Avisos
+
+`GET /api/novedades?desde=S` da `{hasta, videos: [{id, titulo, visitas, comentarios: [{autor, texto}]}]}` con lo ocurrido desde `S`, en segundos. Sin `desde` no cuenta nada y solo dice desde cuándo mirar.
+
+- El timer que ya existe la pide cada 5 minutos y enseña un aviso por video, que lo abre al pulsarlo. Lo que pase con el PC apagado sale al encenderlo.
+- Con `avisos = "no"` en `openloom.toml` no se pide.
+- Lo que ve la propia dueña no cuenta: la biblioteca deja una cookie que solo dice «no me cuentes». Falsificarla solo esconde la visita propia.
+
+## API que cambia
+
+- `POST /api/videos/{id}/editar` recibe `Edicion`. 202, 409 si no está listo, 422 si no cabe. `/recortar` desaparece.
+- `POST /api/videos/{id}/cerrar` suma `quitar` y `voz_sola`, ambos opcionales.
+
+## Terminado cuando
+
+1. De un video real se quita una frase por el texto, un silencio y una muletilla, y la voz sigue a tiempo con la imagen al final.
+2. Una zona tapada no se puede leer en el video, la miniatura ni las capturas.
+3. Una grabación con «rehacer» llega sin el trozo malo.
+4. Un agente sin nada más que el texto copiado cuenta qué se ve y qué se pide.
+5. Ver un video desde otro navegador produce un aviso en el PC; verlo Oliver, no.

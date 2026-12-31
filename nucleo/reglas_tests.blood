@@ -95,3 +95,9 @@ test "un cliente y un servidor de versiones distintas se entienden" {
     assert std.json.decode<Video>(viejo)?.acceso is .Enlace
     assert std.json.encode(Acceso.Invitados) == "\"invitados\""
 }
+
+test "lo que manda un openloom anterior se entiende" {
+    assert std.json.decode<Cierre>("{\"bytes\":3}")? == Cierre { bytes: 3 }
+    let t = std.json.decode<Texto>("{\"frases\":[],\"capitulos\":[],\"resumen\":\"\",\"titulo_sugerido\":\"\"}")?
+    assert t.palabras.is_empty() && t.silencios.is_empty()
+}

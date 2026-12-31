@@ -131,6 +131,19 @@ pub fn frases(id: str) -> Vec<nucleo.Frase> needs { sql.Db } fails { sql.Error }
     [nucleo.Frase { desde_ms: f.desde_ms, hasta_ms: f.hasta_ms, texto: f.texto.clone() } for f in filas]
 }
 
+pub fn palabras(id: str) -> Vec<nucleo.Palabra> needs { sql.Db } fails { sql.Error } {
+    std.json.decode<Vec<nucleo.Palabra>>(sql"SELECT palabras FROM video WHERE id = $id".scalar<str>()?) ?? []
+}
+
+pub fn silencios(id: str) -> Vec<nucleo.Tramo> needs { sql.Db } fails { sql.Error } {
+    std.json.decode<Vec<nucleo.Tramo>>(sql"SELECT silencios FROM video WHERE id = $id".scalar<str>()?) ?? []
+}
+
+/// En qué milisegundos hay captura, en orden.
+pub fn cuadros(id: str) -> Vec<u64> needs { sql.Db } fails { sql.Error } {
+    std.json.decode<Vec<u64>>(sql"SELECT cuadros FROM video WHERE id = $id".scalar<str>()?) ?? []
+}
+
 pub fn capitulos(id: str) -> Vec<nucleo.Capitulo> needs { sql.Db } fails { sql.Error } {
     let filas = sql"SELECT desde_ms, titulo FROM capitulo WHERE video = $id ORDER BY desde_ms, n".query_as<FilaCapitulo>()?
     [nucleo.Capitulo { desde_ms: c.desde_ms, titulo: c.titulo.clone() } for c in filas]

@@ -75,7 +75,13 @@ pub struct Nuevo { pub titulo: str, pub espacio: str }
 pub struct Creado { pub id: str, pub enlace: str }
 
 @derive(std.Json, Eq, Show)
-pub struct Cierre { pub bytes: u64 }
+pub struct Cierre {
+    pub bytes: u64,
+    /// Lo que se rehízo mientras se grababa.
+    pub quitar: Vec<Tramo> = [],
+    /// Solo hay micrófono: se le puede quitar el ruido.
+    pub voz_sola: bool = false,
+}
 
 /// Lo que se puede cambiar de un video; lo ausente queda igual. `conservar: false` vuelve a poner
 /// la caducidad de siempre.
@@ -97,7 +103,35 @@ pub struct Texto {
     pub capitulos: Vec<Capitulo>,
     pub resumen: str,
     pub titulo_sugerido: str,
+    /// Vacías si no se sabe la hora de cada una (spec 06).
+    pub palabras: Vec<Palabra> = [],
+    pub silencios: Vec<Tramo> = [],
 }
+
+/// `muletilla`: un «eh» o un «mmm». No sale en los subtítulos.
+@derive(std.Json, Eq, Show)
+pub struct Palabra { pub desde_ms: u64, pub hasta_ms: u64, pub texto: str, pub muletilla: bool }
+
+@derive(std.Json, Eq, Copy, Show)
+pub struct Tramo { pub desde_ms: u64, pub hasta_ms: u64 }
+
+/// Una zona tapada durante un rato. `x`, `y`, `ancho` y `alto` son milésimas del cuadro.
+@derive(std.Json, Eq, Copy, Show)
+pub struct Tapado { pub x: u64, pub y: u64, pub ancho: u64, pub alto: u64, pub desde_ms: u64, pub hasta_ms: u64 }
+
+/// Lo que se le hace a un video, con los tiempos que tiene ahora: primero se tapa y luego se quita.
+@derive(std.Json, Eq, Show)
+pub struct Edicion { pub quitar: Vec<Tramo> = [], pub tapar: Vec<Tapado> = [] }
+
+/// Lo que pasó con un video desde la última vez que se miró.
+@derive(std.Json, Eq, Show)
+pub struct Novedad { pub id: str, pub titulo: str, pub visitas: u64, pub comentarios: Vec<Novedad.Comentario> }
+
+@derive(std.Json, Eq, Show)
+pub struct Novedad.Comentario { pub autor: str, pub texto: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Novedades { pub hasta: i64, pub videos: Vec<Novedad> }
 
 @derive(std.Json, Eq, Show)
 pub struct Recorte { pub desde: u64, pub hasta: u64 }

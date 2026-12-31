@@ -90,6 +90,9 @@ priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std
         espacios: espacios()?
         invitados: base.invitados(v.id)?
         con_correo: c.correo
+        frases: base.frases(v.id)?
+        palabras: base.palabras(v.id)?
+        silencios: base.silencios(v.id)?
         video: v.clone()
     }
     abrir(pagina_html(200, paginas.pagina_ajustes(ficha, c.origen, ahora())), c, v)?

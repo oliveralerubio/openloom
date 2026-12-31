@@ -96,12 +96,20 @@ CREATE TABLE senuelo(fallos INTEGER NOT NULL);
 INSERT INTO senuelo VALUES(0);
 "
 
+/// Listas en JSON: siempre se leen y se escriben enteras. `cuadros` son los milisegundos de cada captura.
+priv const VERSION_4: str = "
+ALTER TABLE video ADD COLUMN palabras TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE video ADD COLUMN silencios TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE video ADD COLUMN cuadros TEXT NOT NULL DEFAULT '[]';
+"
+
 /// Crea o actualiza las tablas. Una versión publicada no se edita: se añade otra.
 priv fn migrar() -> u64 needs { sql.Db } fails { sql.Error } {
     sql.migrate([
         sql.Migration { version: 1, name: "inicio", up: VERSION_1 }
         sql.Migration { version: 2, name: "recortes", up: VERSION_2 }
         sql.Migration { version: 3, name: "invitados", up: VERSION_3 }
+        sql.Migration { version: 4, name: "edicion", up: VERSION_4 }
     ])?
 }
 
