@@ -7,6 +7,11 @@ test "silencios de ffmpeg, también el que llega al final" {
     assert leer_silencios(SALIDA, 16_000) == esperados
 }
 
+test "un chasquido no parte un silencio" {
+    let esperados: Vec<Tramo> = [Tramo { desde: 0, hasta: 500 }, Tramo { desde: 700, hasta: 900 }]
+    assert unir([Tramo { desde: 0, hasta: 300 }, Tramo { desde: 301, hasta: 500 }, Tramo { desde: 700, hasta: 900 }]) == esperados
+}
+
 test "las piezas cubren la voz, no pasan de 25 s y se cortan en silencios" {
     let silencios: Vec<Tramo> = [Tramo { desde: 9_000, hasta: 10_000 }, Tramo { desde: 20_000, hasta: 21_000 }, Tramo { desde: 60_000, hasta: 100_000 }]
     let piezas = cortar(silencios, 110_000)
@@ -69,4 +74,107 @@ test "capítulos fuera de sitio se saltan y el primero empieza en cero" {
     ], frases)
     let esperados: Vec<nucleo.Capitulo> = [nucleo.Capitulo { desde_ms: 0, titulo: "Uno" }, nucleo.Capitulo { desde_ms: 4_000, titulo: "Dos" }]
     assert c == esperados
+}
+
+/// Un trozo como los escribe whisper-cli, con lo que aquí no se usa.
+priv fn trozo(texto: str, dtw: i64) -> str { "{\"text\":\"$texto\",\"offsets\":{\"from\":0,\"to\":0},\"id\":1,\"p\":0.9,\"t_dtw\":$dtw}" }
+
+priv fn salida_whisper(trozos: Vec<str>) -> Vec<u8> {
+    std.bytes.of_str("{\"result\":{\"language\":\"es\"},\"transcription\":[{\"text\":\"\",\"tokens\":[${std.text.join(trozos, ",")}]}]}")
+}
+
+test "los trozos de whisper se juntan en palabras con su final" {
+    let oidas = leer_whisper(salida_whisper([
+        trozo("[_BEG_]", -1), trozo(" ¿", 10), trozo("Inform", 40), trozo("e", 60), trozo("?", 95), trozo("[_TT_90]", -1), trozo(" 2", 120), trozo(" +", 140), trozo(" 2", 160), trozo(".", 200),
+    ]))?
+    let esperadas: Vec<Oida> = [Oida { texto: "¿Informe?", fin: 600 }, Oida { texto: "2 +", fin: 1_200 }, Oida { texto: "2.", fin: 1_600 }]
+    assert oidas == esperadas
+}
+
+test "una letra partida entre dos trozos se recompone" {
+    // «ñ» son los bytes C3 B1: uno en cada trozo.
+    let bytes: Vec<u8> = []
+    for b in salida_whisper([trozo(" a@", 10), trozo("@o", 20), trozo(" más", 30)]) {
+        if b == 64 { bytes.push(if bytes.contains(0xC3) { 0xB1 } else { 0xC3 }) } else { bytes.push(b) }
+    }
+    let esperadas: Vec<Oida> = [Oida { texto: "año", fin: 200 }, Oida { texto: "más", fin: 300 }]
+    assert leer_whisper(bytes)? == esperadas
+}
+
+test "lo que whisper inventa no llega y lo que se repite de verdad sí" {
+    assert leer_whisper(salida_whisper([trozo(" .", 10), trozo(" .", 20)]))?.is_empty()
+    let eco: Vec<str> = [trozo(" Hola", 5)]
+    for _ in 0..4 { eco.append_cloned([trozo(" pulsa", 90), trozo(" el", 90), trozo(" botón,", 90)]) }
+    eco.push(trozo(" Adiós", 95))
+    let quedan: Vec<str> = []
+    for o in leer_whisper(salida_whisper(eco))? { quedan.push(o.texto.clone()) }
+    assert std.text.join(quedan, " ") == "Hola pulsa el botón, Adiós"
+    assert leer_whisper(salida_whisper([trozo(" no,", 10), trozo(" no,", 20), trozo(" no", 30)]))?.len() == 3
+}
+
+test "las muletillas no son palabras que se les parecen" {
+    for m in ["eh,", "Ehh", "«Eh»", "MMM,", "mm", "um", "Uhh.", "hmm", "¿eh?", "em"] { assert es_muletilla(m) }
+    for p in ["este", "he", "o", "me", "'em", "m", "uh-huh", "am", "hum", ""] { assert !es_muletilla(p) }
+}
+
+test "cada palabra acaba en su pausa, no en la de al lado" {
+    let oidas: Vec<Oida> = [Oida { texto: "Primero,", fin: 850 }, Oida { texto: "mmm,", fin: 1_400 }, Oida { texto: "la", fin: 1_960 }, Oida { texto: "activa.", fin: 2_560 }]
+    let silencios: Vec<Tramo> = [
+        Tramo { desde: 9_000, hasta: 10_400 }, Tramo { desde: 10_900, hasta: 11_100 }, Tramo { desde: 11_620, hasta: 11_800 },
+        // Dentro de «activa»: no separa nada.
+        Tramo { desde: 12_160, hasta: 12_270 }, Tramo { desde: 12_580, hasta: 14_000 },
+    ]
+    let esperadas: Vec<nucleo.Palabra> = [
+        nucleo.Palabra { desde_ms: 10_400, hasta_ms: 10_900, texto: "Primero,", muletilla: false },
+        nucleo.Palabra { desde_ms: 11_100, hasta_ms: 11_620, texto: "mmm,", muletilla: true },
+        nucleo.Palabra { desde_ms: 11_800, hasta_ms: 12_000, texto: "la", muletilla: false },
+        nucleo.Palabra { desde_ms: 12_000, hasta_ms: 12_580, texto: "activa.", muletilla: false },
+    ]
+    assert situar(oidas, Tramo { desde: 10_000, hasta: 13_000 }, silencios) == esperadas
+}
+
+test "el ruido de antes no es parte de la palabra" {
+    let p = situar([Oida { texto: "Hola", fin: 8_000 }], Tramo { desde: 0, hasta: 9_000 }, [])
+    assert p[0].desde_ms == 6_040
+}
+
+test "las palabras no se pisan ni salen de su pieza" (seed: u64, mut t: std.Tape) {
+    let oidas: Vec<Oida> = []
+    for _ in 0..t.pick(40) { oidas.push(Oida { texto: "a", fin: t.pick(11_000) }) }
+    let silencios: Vec<Tramo> = []
+    let en: u64 = 0
+    while en < 13_000 {
+        let desde = en + t.pick(2_000)
+        silencios.push(Tramo { desde: desde, hasta: desde + 100 + t.pick(900) })
+        en = desde + 1_001
+    }
+    let antes: u64 = 1_000
+    for p in situar(oidas, Tramo { desde: 1_000, hasta: 11_000 }, silencios) {
+        assert p.desde_ms >= antes
+        assert p.hasta_ms > p.desde_ms
+        assert p.hasta_ms <= 11_000
+        antes = p.hasta_ms
+    }
+}
+
+test "los subtítulos llevan la hora de sus palabras y ninguna muletilla" {
+    let palabras: Vec<nucleo.Palabra> = []
+    let textos: Vec<str> = ["Eh,", "hola,", "mmm,", "mundo.", "Otra", "vez,", "eh.", "Fin"]
+    for i in 0..textos.len() {
+        palabras.push(nucleo.Palabra { desde_ms: i * 1_000, hasta_ms: i * 1_000 + 900, texto: textos[i].clone(), muletilla: es_muletilla(textos[i]) })
+    }
+    let esperadas: Vec<nucleo.Frase> = [
+        nucleo.Frase { desde_ms: 1_000, hasta_ms: 3_900, texto: "hola, mundo." },
+        nucleo.Frase { desde_ms: 4_000, hasta_ms: 5_900, texto: "Otra vez," },
+        nucleo.Frase { desde_ms: 7_000, hasta_ms: 7_900, texto: "Fin" },
+    ]
+    assert agrupar(palabras) == esperadas
+}
+
+test "el modelo de voxtype y su nombre en whisper-cli" {
+    let config = "Current Configuration\n\n[otro]\n  model = \"no\"\n\n[whisper]\n  model = \"large-v3-turbo\"\n  language = Single(\"auto\")\n"
+    assert modelo_de(config) == .Some("large-v3-turbo")
+    assert modelo_de("[parakeet]\n  model = \"x\"\n") == .None
+    assert tiempos_de("/m/ggml-large-v3-turbo-q5_0.bin") == "large.v3.turbo"
+    assert tiempos_de("/m/ggml-base.en.bin") == "base.en"
 }

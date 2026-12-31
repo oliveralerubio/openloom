@@ -36,6 +36,12 @@ Una sola operación, `Edicion { quitar, tapar }`, sustituye a recortar. Todos lo
 
 Las muletillas se marcan, no se borran: en los subtítulos no salen, en el editor sí.
 
+- Todos los trozos del audio van en una sola llamada, cada uno en su idioma. Una hora tarda unos 3 minutos en el PC de Oliver.
+- El final de cada palabra sale de `t_dtw`, que es más exacto que `offsets`. Si hay una pausa cerca, manda la pausa. Medido con voz sintética: 25 ms de error habitual, y menos de 100 ms en nueve de cada diez palabras.
+- `silencios` lleva los de 0,3 s o más. Los de 0,1 s solo sirven para separar palabras.
+- Si whisper repite lo mismo tres veces seguidas o más, y suman ocho palabras, se queda la primera.
+- Sobre teclas o música sin voz whisper puede inventar una frase corta, como ya hacía `voxtype`. Se quita en el editor.
+
 ## Agentes
 
 | Ruta | Qué hace |

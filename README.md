@@ -19,7 +19,7 @@ Es nuevo y está hecho para una sola persona dueña. El servidor, las páginas y
 | Dónde | Qué |
 |---|---|
 | PC | [Omarchy](https://omarchy.org) (Hyprland), `gpu-screen-recorder`, `gtk4-layer-shell`, `libjpeg-turbo`, `ffmpeg`, `curl`, `jq` |
-| PC, opcional | `voxtype` para transcribir y Ollama para título, resumen y capítulos |
+| PC, opcional | `voxtype` para transcribir, `whisper-cli` ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) para saber la hora de cada palabra con el modelo de `voxtype`, y Ollama para título, resumen y capítulos |
 | Para compilar | Docker, Rust, Clang y Blood 0.0.28 en `~/.blood` |
 | Servidor | Linux x86-64 con systemd, glibc 2.38 o más nueva, `ffmpeg`, `python3`, `curl` y Caddy 2.10 |
 

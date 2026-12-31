@@ -3,37 +3,92 @@ namespace openloom
 
 const CONTEXTO: u64 = 16_384
 
-/// Lo dicho en un video, o nada si no tiene sonido o nadie habla.
-priv fn transcribir(archivo: str, dir: str) -> Vec<nucleo.Frase> needs { std.sys.Process, std.sys.Fs } fails { Falla } {
+/// Un silencio que se puede quitar. Los más cortos solo separan palabras.
+const SILENCIO_MIN: u64 = 300
+
+/// Con estas delante, whisper escribe las muletillas en vez de callárselas.
+const MULETILLAS: str = "Eh, bueno, mmm, pues, uh, um, hmm."
+
+/// Lo dicho en un video, sin capítulos ni resumen. Vacío si no tiene sonido o nadie habla.
+priv fn transcribir(archivo: str, dir: str) -> nucleo.Texto needs { std.sys.Process, std.sys.Fs } fails { Falla } {
+    let t = nucleo.Texto { frases: [], capitulos: [], resumen: "", titulo_sugerido: "" }
     let pistas = correr(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", archivo.clone()], 60)
-    if (pistas ?? "").trim().is_empty() { return [] }
+    if (pistas ?? "").trim().is_empty() { return t }
     let audio = std.path.join(dir, "audio.wav")
-    let pieza = std.path.join(dir, "pieza.wav")
     if !lanzar_largo(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", archivo.clone(), "-vn", "-ac", "1", "-ar", "16000", audio.clone()], 1_800) {
         fail Falla { causa: "no se pudo sacar el sonido" }
     }
     // 16 kHz, 16 bits, una pista: 32 bytes por milisegundo.
     let .Some(bytes) = largo(audio) else { fail Falla { causa: "no se pudo sacar el sonido" } }
     let total = bytes / 32
-    let silencios = leer_silencios(oir_silencios(audio)?, total)
-    let frases: Vec<nucleo.Frase> = []
-    for p in cortar(silencios, total) {
+    let pausas = unir(leer_silencios(oir_silencios(audio)?, total))
+    let silencios = pausas.filter { s => s.hasta - s.desde >= SILENCIO_MIN }
+    for s in silencios { t.silencios.push(nucleo.Tramo { desde_ms: s.desde, hasta_ms: s.hasta }) }
+    let piezas = cortar(silencios, total)
+    for i in 0..piezas.len() {
+        let p = piezas[i]
         if !lanzar_largo([
-            "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", "${p.desde}ms", "-t", "${p.hasta - p.desde}ms", "-i", audio.clone(), "-c", "copy", pieza.clone(),
+            "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", "${p.desde}ms", "-t", "${p.hasta - p.desde}ms", "-i", audio.clone(), "-c", "copy", "${pieza(dir, i)}.wav",
         ], 60) { fail Falla { causa: "no se pudo cortar el sonido" } }
-        let .Some(salida) = correr(["voxtype", "-q", "transcribe", pieza.clone()], 300) else { fail Falla { causa: "voxtype no pudo transcribir" } }
+    }
+    if oir_palabras(dir, piezas, pausas) is .Some(palabras) {
+        t.frases = agrupar(palabras)
+        t.palabras = palabras
+        return t
+    }
+    for i in 0..piezas.len() {
+        let .Some(salida) = correr(["voxtype", "-q", "transcribe", "${pieza(dir, i)}.wav"], 300) else { fail Falla { causa: "voxtype no pudo transcribir" } }
         // Antes del texto cuenta qué archivo abrió; los separa una línea en blanco.
         let texto = (std.text.split_once(salida, "\n\n") catch { NotFound { .. } => continue }).after.trim()
-        for f in repartir(texto, p, silencios) { frases.push(f.clone()) }
+        for f in repartir(texto, piezas[i], silencios) { t.frases.push(f.clone()) }
     }
-    frases
+    t
+}
+
+priv fn pieza(dir: str, i: u64) -> str { std.path.join(dir, "pieza-$i") }
+
+/// Cada palabra con su hora, o `None` si falta `whisper-cli` o su modelo. Todas las piezas van en una
+/// sola llamada: cargar el modelo cuesta más que oírlas. Cada una se oye en su propio idioma.
+priv fn oir_palabras(dir: str, piezas: Vec<Tramo>, pausas: Vec<Tramo>) -> Option<Vec<nucleo.Palabra>> needs { std.sys.Process, std.sys.Fs } {
+    if piezas.is_empty() { return .Some([]) }
+    let modelo = archivo_modelo()?
+    // Al salir puede romperse dentro del controlador gráfico, ya con todo escrito: `prlimit` evita el
+    // volcado y su aviso, y lo que vale es lo que dejó en el disco.
+    let orden = std.sys.command("prlimit")
+    for a in ["--core=1", "whisper-cli", "-m", modelo.clone(), "-l", "auto", "-ojf", "-np", "-nfa", "-dtw", tiempos_de(modelo), "--prompt", MULETILLAS] { std.sys.arg(mut orden, a) }
+    for i in 0..piezas.len() {
+        let p = pieza(dir, i)
+        if (try std.sys.Fs.remove_tree("$p.json")) is .Err(_) { return .None }
+        for a in ["-f", "$p.wav", "-of", p.clone()] { std.sys.arg(mut orden, a) }
+    }
+    orden.stdout = .Null
+    orden.stderr = .Null
+    std.sys.timeout(mut orden, 3_600_000_000_000)
+    let .Ok(_) = try std.sys.Process.run_status(orden) else { return .None }
+    let palabras: Vec<nucleo.Palabra> = []
+    for i in 0..piezas.len() {
+        let .Ok(bytes) = try std.sys.Fs.read("${pieza(dir, i)}.json") else { return .None }
+        let .Ok(oidas) = try leer_whisper(bytes) else { return .None }
+        for p in situar(oidas, piezas[i], pausas) { palabras.push(p.clone()) }
+    }
+    .Some(palabras)
+}
+
+/// El modelo que ya bajó `voxtype`.
+priv fn archivo_modelo() -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let modelo = modelo_de(correr(["voxtype", "config"], 30)?)?
+    if !modelo.starts_with("/") {
+        let datos = correr(["sh", "-c", r#"printf %s "${XDG_DATA_HOME:-$HOME/.local/share}""#], 10)?
+        modelo = std.path.join(datos, "voxtype/models/ggml-$modelo.bin")
+    }
+    if largo(modelo).is_some() { .Some(modelo) } else { .None }
 }
 
 priv fn lanzar_largo(args: Vec<str>, limite_s: u64) -> bool needs { std.sys.Process } { correr(args, limite_s).is_some() }
 
 priv fn oir_silencios(audio: str) -> str needs { std.sys.Process } fails { Falla } {
     let orden = std.sys.command("ffmpeg")
-    for a in ["-hide_banner", "-nostats", "-nostdin", "-i", audio.clone(), "-af", "silencedetect=noise=-35dB:d=0.3", "-f", "null", "-"] { std.sys.arg(mut orden, a) }
+    for a in ["-hide_banner", "-nostats", "-nostdin", "-i", audio.clone(), "-af", "silencedetect=noise=-35dB:d=0.1", "-f", "null", "-"] { std.sys.arg(mut orden, a) }
     std.sys.timeout(mut orden, 600_000_000_000)
     let .Ok(s) = try std.sys.Process.run_status(orden) else { fail Falla { causa: "no se pudo oír el sonido" } }
     s.stderr.clone()
@@ -81,15 +136,13 @@ priv fn resumir(modelo: str, frases: Vec<nucleo.Frase>) -> Option<Propuesta> nee
 
 /// Todo lo que se sabe de lo dicho. `None` si no se dijo nada.
 priv fn hacer_texto(archivo: str, dir: str, modelo: str) -> Option<nucleo.Texto> needs { std.sys.Process, std.sys.Fs, Http } fails { Falla } {
-    let frases = transcribir(archivo, dir)?
-    if frases.is_empty() { return .None }
-    let t = nucleo.Texto { frases: [], capitulos: [], resumen: "", titulo_sugerido: "" }
-    if resumir(modelo, frases) is .Some(p) {
+    let t = transcribir(archivo, dir)?
+    if t.frases.is_empty() { return if t.palabras.is_empty() { .None } else { .Some(t) } }
+    if resumir(modelo, t.frases) is .Some(p) {
         t.resumen = p.resumen.trim()
         t.titulo_sugerido = p.titulo.trim()
         // En algo corto los capítulos estorban.
-        if frases[frases.len() - 1].hasta_ms >= 60_000 { t.capitulos = fechar(p.capitulos, frases) }
+        if t.frases[t.frases.len() - 1].hasta_ms >= 60_000 { t.capitulos = fechar(p.capitulos, t.frases) }
     }
-    t.frases = frases
     .Some(t)
 }
