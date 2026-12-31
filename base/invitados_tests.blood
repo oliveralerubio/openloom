@@ -20,7 +20,7 @@ test "la versión 2 con datos pasa a la 3 sin perder nada" {
         }
         let _ = sql"INSERT INTO visita(video, sesion, creada, segundo) VALUES($A, 's', $HOY, 7)".exec()?
         for vuelta in 0..2 {
-            assert migrar()? == (if vuelta == 0 { 1u64 } else { 0 })
+            assert migrar()? == (if vuelta == 0 { 2u64 } else { 0 })
             assert video(A)?.acceso is .Enlace && video(A)?.visitas == 1 && video(A)?.titulo == "Hola"
             assert video(B)?.acceso is .Clave && puerta(B)? is .Clave("sal.huella")
         }
