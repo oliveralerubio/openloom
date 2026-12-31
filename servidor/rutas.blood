@@ -4,7 +4,7 @@ namespace servidor
 @derive(Copy, Eq)
 priv enum Ruta {
     Salud, Estatico, Pagina, Insertar, DarClave, Video, Miniatura, Subtitulos, Estado, Comentar, Reaccionar, Visitar, PedirCodigo, Entrar
-    Biblioteca, Ajustes, Crear, Tramo, Posicion, Cerrar, Lista, Cambiar, PonerClave, QuitarClave, Texto, Recortar, Borrar, BorrarComentario
+    Biblioteca, Ajustes, Crear, Tramo, Posicion, Cerrar, Lista, Cambiar, PonerClave, QuitarClave, Texto, Editar, Borrar, BorrarComentario
     Invitar, QuitarInvitado, Avisar
 }
 
@@ -44,7 +44,7 @@ priv fn tabla() -> Vec<(str, Fila)> {
         ("/api/videos/{id}/invitados/{n}", Fila { ruta: .QuitarInvitado, metodo: .Delete })
         ("/api/videos/{id}/invitados/{n}/aviso", Fila { ruta: .Avisar, metodo: .Post, cuerpo_max: CUERPO })
         ("/api/videos/{id}/texto", Fila { ruta: .Texto, metodo: .Put, cuerpo_max: nucleo.TRAMO_MAX })
-        ("/api/videos/{id}/recortar", Fila { ruta: .Recortar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/api/videos/{id}/editar", Fila { ruta: .Editar, metodo: .Post, cuerpo_max: CUERPO })
         ("/api/videos/{id}", Fila { ruta: .Borrar, metodo: .Delete })
         ("/api/comentarios/{n}", Fila { ruta: .BorrarComentario, metodo: .Delete })
     ]

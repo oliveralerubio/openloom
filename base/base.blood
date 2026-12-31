@@ -50,19 +50,29 @@ pub fn recibir(id: str, bytes: u64) needs { sql.Db } fails { sql.Error } {
     una(sql"UPDATE video SET bytes = $bytes WHERE id = $id")?
 }
 
-/// Lo deja `Listo` con sus medidas.
-pub fn terminar(id: str, m: Medidas) needs { sql.Db } fails { sql.Error } {
-    una(sql"UPDATE video SET estado = ${nucleo.Estado.nombre(.Listo)}, bytes = ${m.bytes}, duracion_ms = ${m.duracion_ms}, ancho = ${m.ancho}, alto = ${m.alto} WHERE id = $id")?
+/// Lo deja `Listo` con las medidas y las capturas del archivo ya hecho. Lo que se le quitó se apunta y
+/// mueve con él todo lo que va por tiempo. No es repetible: una segunda llamada lo movería otra vez.
+pub fn terminar(id: str, m: Medidas, cuadros: Vec<u64>, quitar: Vec<nucleo.Tramo>) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } {
+        una(sql"UPDATE video SET estado = ${nucleo.Estado.nombre(.Listo)}, bytes = ${m.bytes}, duracion_ms = ${m.duracion_ms}, ancho = ${m.ancho}, alto = ${m.alto},
+            cuadros = ${std.json.encode(cuadros)}, recorte_fallido = 0 WHERE id = $id")?
+        if !quitar.is_empty() { mover(id, quitar)? }
+    } }?
 }
 
-/// Lo deja `Listo` como estaba antes de intentar el recorte.
-pub fn recorte_fallo(id: str) needs { sql.Db } fails { sql.Error } {
-    una(sql"UPDATE video SET estado = ${nucleo.Estado.nombre(.Listo)}, recorte_fallido = 1 WHERE id = $id")?
+/// Lo deja `Listo` como estaba antes de intentar la edición. `cuadros` son las capturas que siguen ahí.
+pub fn edicion_fallo(id: str, cuadros: Vec<u64>) needs { sql.Db } fails { sql.Error } {
+    una(sql"UPDATE video SET estado = ${nucleo.Estado.nombre(.Listo)}, cuadros = ${std.json.encode(cuadros)}, recorte_fallido = 1 WHERE id = $id")?
 }
 
-/// Si el último recorte que se intentó no salió.
-pub fn recorte_fallido(id: str) -> bool needs { sql.Db } fails { sql.Error } {
+/// Si la última edición que se intentó no salió.
+pub fn edicion_fallida(id: str) -> bool needs { sql.Db } fails { sql.Error } {
     sql"SELECT recorte_fallido FROM video WHERE id = $id".scalar<bool>()?
+}
+
+/// Los que están en ese estado, del más antiguo al más nuevo.
+pub fn en_estado(e: nucleo.Estado) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT id FROM video WHERE estado = ${e.nombre()} ORDER BY creado, rowid")?
 }
 
 /// `conservar: false` sobre uno que ya caducaba no le alarga la vida.
@@ -102,28 +112,21 @@ pub fn puerta(id: str) -> Puerta needs { sql.Db } fails { sql.Error } {
     }
 }
 
-/// Sustituye todo el texto anterior. Llega con los tiempos del original: se le hacen los mismos
-/// recortes que ya se le hicieron al video.
+/// Sustituye todo el texto anterior. Llega con los tiempos del original: se le quita lo mismo que ya se
+/// le quitó al video.
 pub fn poner_texto(id: str, t: nucleo.Texto) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { cambiar_texto(id, t)? } }?
 }
 
 priv fn cambiar_texto(id: str, t: nucleo.Texto) needs { sql.Db } fails { sql.Error } {
-    let recortes = sql"SELECT desde, hasta FROM recorte WHERE video = $id ORDER BY n".query_as<FilaRecorte>()?
-    let frases = t.frases.clone()
-    let capitulos = t.capitulos.clone()
-    for f in recortes {
-        let r = nucleo.Recorte { desde: f.desde, hasta: f.hasta }
-        frases = nucleo.recortar_frases(frases, r)
-        capitulos = nucleo.recortar_capitulos(capitulos, r)
+    let queda = t.clone()
+    for quitar in sql.column<str>(sql"SELECT quitar FROM edicion WHERE video = $id ORDER BY n")? {
+        queda = nucleo.mover_texto(queda, nucleo.Cortes.de(std.json.decode<Vec<nucleo.Tramo>>(quitar) ?? []))
     }
-    // El resumen y el título sugerido cuentan el video entero, también lo quitado.
-    let resumen = if recortes.is_empty() { t.resumen.clone() } else { "" }
-    una(sql"UPDATE video SET resumen = $resumen WHERE id = $id")?
-    if recortes.is_empty() && !t.titulo_sugerido.is_empty() {
-        let _ = sql"UPDATE video SET titulo = ${t.titulo_sugerido}, titulo_liso = ${liso(t.titulo_sugerido)} WHERE id = $id AND NOT titulo_propio".exec()?
+    sustituir(id, queda)?
+    if !queda.titulo_sugerido.is_empty() {
+        let _ = sql"UPDATE video SET titulo = ${queda.titulo_sugerido}, titulo_liso = ${liso(queda.titulo_sugerido)} WHERE id = $id AND NOT titulo_propio".exec()?
     }
-    sustituir(id, frases, capitulos)?
 }
 
 pub fn frases(id: str) -> Vec<nucleo.Frase> needs { sql.Db } fails { sql.Error } {
@@ -149,43 +152,45 @@ pub fn capitulos(id: str) -> Vec<nucleo.Capitulo> needs { sql.Db } fails { sql.E
     [nucleo.Capitulo { desde_ms: c.desde_ms, titulo: c.titulo.clone() } for c in filas]
 }
 
-/// Deja el video `Listo` con las medidas del archivo ya recortado y mueve con él todo lo que va por
-/// tiempo. Vacía el resumen, que contaba también lo quitado. No es repetible: una segunda llamada
-/// recorta otra vez.
-pub fn recortar(id: str, r: nucleo.Recorte, m: Medidas) needs { sql.Db } fails { sql.Error } {
-    sql.tx_write { mut tx => provide { sql.InTx(tx.id()) } { mover(id, r, m)? } }?
+priv fn mover(id: str, quitar: Vec<nucleo.Tramo>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO edicion(video, quitar) VALUES($id, ${std.json.encode(quitar)})".exec()?
+    let c = nucleo.Cortes.de(quitar)
+    sustituir(id, nucleo.mover_texto(nucleo.Texto {
+        frases: frases(id)?
+        capitulos: capitulos(id)?
+        resumen: sql"SELECT resumen FROM video WHERE id = $id".scalar<str>()?
+        titulo_sugerido: ""
+        palabras: palabras(id)?
+        silencios: silencios(id)?
+    }, c))?
+    for (tabla, se_borra) in [("comentario", true), ("reaccion", true), ("visita", false), ("invitado", false)] {
+        for f in sql"SELECT rowid AS n, segundo FROM ${sql.ident(tabla)} WHERE video = $id".query_as<FilaSegundo>()? {
+            let a = c.segundo(f.segundo)
+            if a.is_none() && se_borra {
+                let _ = sql"DELETE FROM ${sql.ident(tabla)} WHERE rowid = ${f.n}".exec()?
+                continue
+            }
+            let _ = sql"UPDATE ${sql.ident(tabla)} SET segundo = ${a ?? c.llevar(f.segundo * 1000) / 1000} WHERE rowid = ${f.n}".exec()?
+        }
+    }
 }
 
-priv fn mover(id: str, r: nucleo.Recorte, m: Medidas) needs { sql.Db } fails { sql.Error } {
-    terminar(id, m)?
-    una(sql"UPDATE video SET resumen = '', recorte_fallido = 0 WHERE id = $id")?
-    let _ = sql"INSERT INTO recorte(video, desde, hasta) VALUES($id, ${r.desde}, ${r.hasta})".exec()?
-    sustituir(id, nucleo.recortar_frases(frases(id)?, r), nucleo.recortar_capitulos(capitulos(id)?, r))?
-    for tabla in ["comentario", "reaccion"] {
-        let _ = sql"DELETE FROM ${sql.ident(tabla)} WHERE video = $id AND (segundo < ${r.desde} OR segundo > ${r.hasta})".exec()?
-        let _ = sql"UPDATE ${sql.ident(tabla)} SET segundo = segundo - ${r.desde} WHERE video = $id".exec()?
-    }
-    for tabla in ["visita", "invitado"] {
-        let _ = sql"UPDATE ${sql.ident(tabla)} SET segundo = max(min(segundo, ${r.hasta}) - ${r.desde}, 0) WHERE video = $id".exec()?
-    }
-}
-
-priv fn sustituir(id: str, frases: Vec<nucleo.Frase>, capitulos: Vec<nucleo.Capitulo>) needs { sql.Db } fails { sql.Error } {
+priv fn sustituir(id: str, t: nucleo.Texto) needs { sql.Db } fails { sql.Error } {
+    let dicho = liso(std.text.join([f.texto.clone() for f in t.frases], " "))
+    una(sql"UPDATE video SET dicho_liso = $dicho, resumen = ${t.resumen}, palabras = ${std.json.encode(t.palabras)}, silencios = ${std.json.encode(t.silencios)} WHERE id = $id")?
     let _ = sql"DELETE FROM frase WHERE video = $id".exec()?
     let _ = sql"DELETE FROM capitulo WHERE video = $id".exec()?
-    let _ = sql.insert_many("frase", ["video", "desde_ms", "hasta_ms", "texto"], frases) { f, mut fila =>
+    let _ = sql.insert_many("frase", ["video", "desde_ms", "hasta_ms", "texto"], t.frases) { f, mut fila =>
         fila.push(sql.text(id))
         fila.push(sql.int(f.desde_ms.to_i64()))
         fila.push(sql.int(f.hasta_ms.to_i64()))
         fila.push(sql.text(f.texto))
     }?
-    let _ = sql.insert_many("capitulo", ["video", "desde_ms", "titulo"], capitulos) { c, mut fila =>
+    let _ = sql.insert_many("capitulo", ["video", "desde_ms", "titulo"], t.capitulos) { c, mut fila =>
         fila.push(sql.text(id))
         fila.push(sql.int(c.desde_ms.to_i64()))
         fila.push(sql.text(c.titulo))
     }?
-    let dicho = liso(std.text.join([f.texto.clone() for f in frases], " "))
-    una(sql"UPDATE video SET dicho_liso = $dicho WHERE id = $id")?
 }
 
 /// Devuelve el `n` del comentario.

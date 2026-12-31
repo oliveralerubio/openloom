@@ -1,9 +1,6 @@
 /// La biblioteca y la API: solo con la clave de la dueña.
 namespace servidor
 
-/// Más de once días: ningún video llega, y así ninguna cuenta con milisegundos se desborda.
-priv const MS_MAX: u64 = 1_000_000_000
-
 priv fn atender_duena(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, Disco } fails { Negado, sql.Error, std.sys.IoError, std.os.Errno } {
     if negar_a_extranos(c, req) is .Some(n) { fail n }
     match ruta {
@@ -21,12 +18,12 @@ priv fn atender_duena(c: Config, ruta: Ruta, req: http.Request) -> http.Response
         .Ajustes => return ajustes(c, v)?
         .Tramo => return recibir(c, v, req)?
         .Posicion => return con_posicion(hecho(), posicion(c, v)?)
-        .Cerrar => return cerrar_subida(c, v, cuerpo<nucleo.Cierre>(req)?.bytes)?
+        .Cerrar => return cerrar_subida(c, v, cuerpo<nucleo.Cierre>(req)?)?
         .PonerClave => return poner_clave(v.id)?
         .Invitar => return invitar(c, v, cuerpo<nucleo.Invitacion>(req)?)?
         .Avisar => return reenviar(c, v, invitacion_de(req))?
         .QuitarInvitado => base.quitar_invitado(v.id, invitacion_de(req))?
-        .Recortar => return recortar(c, v, cuerpo<nucleo.Recorte>(req)?)?
+        .Editar => return editar(c, v, cuerpo<nucleo.Edicion>(req)?)?
         .Cambiar => cambiar(v.id, cuerpo<nucleo.Cambios>(req)?)?
         .QuitarClave => base.quitar_huella(v.id)?
         .Texto => poner_texto(v.id, cuerpo<nucleo.Texto>(req)?)?
@@ -86,7 +83,7 @@ priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std
         comentarios: base.comentarios(v.id)?
         visitas: base.visitas(v.id)?
         con_subtitulos: !base.frases(v.id)?.is_empty()
-        recorte_fallido: base.recorte_fallido(v.id)?
+        recorte_fallido: base.edicion_fallida(v.id)?
         espacios: espacios()?
         invitados: base.invitados(v.id)?
         con_correo: c.correo
@@ -129,12 +126,14 @@ priv fn recibir(c: Config, v: nucleo.Video, req: http.Request) -> http.Response 
     con_posicion(hecho(), tengo + tramo.len())
 }
 
-priv fn cerrar_subida(c: Config, v: nucleo.Video, bytes: u64) -> http.Response needs { sql.Db, std.sys.Fs } fails { Negado, sql.Error, std.sys.IoError } {
+priv fn cerrar_subida(c: Config, v: nucleo.Video, n: nucleo.Cierre) -> http.Response needs { sql.Db, std.sys.Fs } fails { Negado, sql.Error, std.sys.IoError } {
     if esta(v, .Grabando) {
         let tengo = posicion(c, v)?
-        if bytes != tengo { return con_posicion(fallo(409, "Falta una parte del video."), tengo) }
+        if n.bytes != tengo { return con_posicion(fallo(409, "Falta una parte del video."), tengo) }
         if tengo == 0 { fail invalido("El video está vacío.") }
-        cerrar(c, v.id)?
+        // Lo que dura se sabrá al prepararlo.
+        let e = normal(nucleo.Edicion { quitar: n.quitar.clone() }, nucleo.FIN_MS)?
+        cerrar(c, v.id, Trabajo { quitar: e.quitar, voz_sola: n.voz_sola })?
     }
     http.Response.empty(202)
 }
@@ -170,24 +169,36 @@ priv fn poner_clave(id: str) -> http.Response needs { sql.Db, std.sys.Random } f
 /// Lo escriben modelos: lo que sobra se corta en vez de rechazarse.
 priv fn poner_texto(id: str, t: nucleo.Texto) needs { sql.Db } fails { Negado, sql.Error } {
     for f in t.frases {
-        if f.desde_ms > f.hasta_ms || f.hasta_ms > MS_MAX { fail invalido("Una frase tiene mal el tiempo.") }
+        if f.desde_ms > f.hasta_ms || f.hasta_ms > nucleo.FIN_MS { fail invalido("Una frase tiene mal el tiempo.") }
     }
     for cap in t.capitulos {
-        if cap.desde_ms > MS_MAX { fail invalido("Un capítulo tiene mal el tiempo.") }
+        if cap.desde_ms > nucleo.FIN_MS { fail invalido("Un capítulo tiene mal el tiempo.") }
+    }
+    for p in t.palabras {
+        if p.desde_ms > p.hasta_ms || p.hasta_ms > nucleo.FIN_MS { fail invalido("Una palabra tiene mal el tiempo.") }
+    }
+    for s in t.silencios {
+        if s.desde_ms > s.hasta_ms || s.hasta_ms > nucleo.FIN_MS { fail invalido("Un silencio tiene mal el tiempo.") }
     }
     base.poner_texto(id, nucleo.Texto {
         frases: [nucleo.Frase { desde_ms: f.desde_ms, hasta_ms: f.hasta_ms, texto: acortar(f.texto, 2000) } for f in t.frases]
         capitulos: [nucleo.Capitulo { desde_ms: cap.desde_ms, titulo: acortar(cap.titulo, 200) } for cap in t.capitulos]
         resumen: acortar(t.resumen, 5000)
         titulo_sugerido: acortar(t.titulo_sugerido, 200)
+        palabras: [nucleo.Palabra { desde_ms: p.desde_ms, hasta_ms: p.hasta_ms, texto: acortar(p.texto, 100), muletilla: p.muletilla } for p in t.palabras]
+        silencios: t.silencios.clone()
     })?
 }
 
-priv fn recortar(c: Config, v: nucleo.Video, r: nucleo.Recorte) -> http.Response needs { sql.Db, std.sys.Fs, Disco } fails { Negado, sql.Error, std.sys.IoError } {
+priv fn editar(c: Config, v: nucleo.Video, pedida: nucleo.Edicion) -> http.Response needs { sql.Db, std.sys.Fs, Disco } fails { Negado, sql.Error, std.sys.IoError } {
     if !esta(v, .Listo) { fail Negado { estado: 409, texto: "El video todavía no está listo." } }
-    let fin = v.duracion_ms / 1000 + 1
-    if r.desde >= r.hasta || r.hasta > fin || r.desde * 1000 >= v.duracion_ms { fail invalido("Ese recorte no cabe en el video.") }
+    let e = normal(pedida, v.duracion_ms)?
+    if e.quitar.is_empty() && e.tapar.is_empty() { fail invalido("No hay nada que quitar ni que tapar.") }
     if !cabe(0, v.bytes)? { fail sin_sitio() }
-    empezar_recorte(c, v.id, r)?
+    empezar_edicion(c, v.id, e)?
     http.Response.empty(202)
+}
+
+priv fn normal(e: nucleo.Edicion, duracion_ms: u64) -> nucleo.Edicion fails { Negado } {
+    nucleo.normalizar(e, duracion_ms) catch { nucleo.MalaEdicion { causa } => fail invalido(causa) }
 }

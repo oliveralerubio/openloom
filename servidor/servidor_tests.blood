@@ -9,7 +9,8 @@ priv layer Disco.Amplio: Disco { fn libre() -> u64 fails { std.sys.IoError } { 1
 
 priv layer Disco.Lleno: Disco { fn libre() -> u64 fails { std.sys.IoError } { nucleo.LIBRE_MIN } }
 
-/// Un `ffmpeg` que acaba al momento y deja un video de 60 s. Falla si el crudo contiene «malo».
+/// Un `ffmpeg` que acaba al momento y deja un video de 60 s, o de 7 si es una edición, con dos capturas.
+/// Falla si el crudo contiene «malo».
 priv layer Taller.Falso: Taller needs { std.sys.Fs } {
     let actual: Shared<Mutex<Option<Encargo>>> = std.sync.Shared.new_mutex<Option<Encargo>>(.None)
     fn empezar(move e: Encargo) fails { std.sys.IoError } {
@@ -18,11 +19,16 @@ priv layer Taller.Falso: Taller needs { std.sys.Fs } {
     fn mirar() -> Marcha {
         let .Some(e) = std.sync.Shared.with_mutex(actual) { mut a => a.take() } else { return .Libre }
         let crudo = std.sys.Fs.read_text(e.crudo) ?? "malo"
-        if crudo.contains("malo") { return .Acabado { encargo: e, medidas: .None } }
-        let hecho = if e.corte.is_some() { "corto" } else { "video hecho de $crudo" }
+        let primera = e.trabajo.primera
+        let hecho = if primera { "video hecho de $crudo" } else { "corto" }
+        if e.trabajo.voz_sola { hecho.push(" sin ruido") }
         std.sys.write_text(e.video, hecho) ?? ()
-        std.sys.write_text(e.mini, "jpeg") ?? ()
-        .Acabado { encargo: e, medidas: .Some(base.Medidas { bytes: hecho.len(), duracion_ms: if e.corte.is_some() { 7000 } else { 60_000 }, ancho: 1280, alto: 720 }) }
+        std.sys.write_text(e.mini, "jpeg de $hecho") ?? ()
+        let cuadros: Vec<u64> = if primera { [0, 9000] } else { [0, 3000] }
+        for ms in cuadros { std.sys.write_text("${e.capturas}.$ms.captura", "captura de $hecho") ?? () }
+        if crudo.contains("malo") { return .Acabado { encargo: e, hecho: .None } }
+        let medidas = base.Medidas { bytes: hecho.len(), duracion_ms: if primera { 60_000 } else { 7000 }, ancho: 1280, alto: 720 }
+        .Acabado { encargo: e, hecho: .Some(Hecho { medidas, cuadros }) }
     }
 }
 
@@ -206,7 +212,7 @@ test "lo inexistente, lo caducado y lo borrado responden lo mismo" {
         assert !dicho(pc(.Get, "/api/videos")).contains(caduco)
 
         revisar(config(), ahora())?
-        assert [f.name.clone() for f in std.sys.Fs.list("/datos/videos")?].len() == 2
+        for f in std.sys.Fs.list("/datos/videos")? { assert f.name.starts_with(conservado) }
         assert http.call(.Get, "/$conservado").status == 200
     }
 }
@@ -266,38 +272,96 @@ test "lo que ffmpeg no entiende queda Fallido y conserva lo subido" {
     }
 }
 
-test "recortar mueve lo que va por tiempo y no deja lo quitado" {
+test "la edición más grande cabe en un argumento de ffmpeg" {
+    let z = nucleo.Tapado { x: 333, y: 333, ancho: 333, alto: 333, desde_ms: 10_000_000, hasta_ms: 90_000_000 }
+    let e = nucleo.normalizar(nucleo.Edicion {
+        quitar: [nucleo.Tramo { desde_ms: 10_000_000 + i * 1000, hasta_ms: 10_000_500 + i * 1000 } for i in 0..nucleo.QUITAR_MAX]
+        tapar: [z for _ in 0..nucleo.TAPAR_MAX]
+    }, 99_000_000)?
+    // Linux no admite uno de 128 KB.
+    assert filtro_video(e).len() < 120_000 && filtro_sonido(e).len() < 120_000
+}
+
+priv fn textos(id: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let hay = [f.name.clone() for f in std.sys.Fs.list("/datos/videos")? if f.name.starts_with(id)]
+    hay.sort()
+    ["${n[id.len() + 1..n.len()]}: ${std.sys.Fs.read_text("/datos/videos/$n") ?? "?"}" for n in hay]
+}
+
+test "editar mueve lo que va por tiempo y no deja lo quitado" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
+        let de_antes = "video hecho de crudo"
+        assert textos(id)? == ["0.cuadro: captura de $de_antes", "9000.cuadro: captura de $de_antes", "jpg: jpeg de $de_antes", "mp4: $de_antes"]
+        assert base.cuadros(id)? == [0, 9000]
         assert pc(.Put, "/api/videos/$id/texto", "{\"frases\":[{\"desde_ms\":1000,\"hasta_ms\":2000,\"texto\":\"secreto\"},{\"desde_ms\":6000,\"hasta_ms\":7000,\"texto\":\"queda\"}],\"capitulos\":[],\"resumen\":\"\",\"titulo_sugerido\":\"\"}").status == 204
-        for malo in ["{\"desde\":5,\"hasta\":5}", "{\"desde\":0,\"hasta\":62}", "{\"desde\":60,\"hasta\":61}", "{\"desde\":0,\"hasta\":18446744073709551615}"] {
-            assert pc(.Post, "/api/videos/$id/recortar", malo).status == 422
+        for malo in ["{}", "{\"quitar\":[{\"desde_ms\":6,\"hasta_ms\":5}]}", "{\"quitar\":[{\"desde_ms\":0,\"hasta_ms\":59500}]}", "{\"quitar\":[{\"desde_ms\":0,\"hasta_ms\":18446744073709551615}]}", "{\"tapar\":[{\"x\":900,\"y\":0,\"ancho\":200,\"alto\":10,\"desde_ms\":0,\"hasta_ms\":9}]}"] {
+            assert pc(.Post, "/api/videos/$id/editar", malo).status == 422
         }
-        assert pc(.Post, "/api/videos/$id/recortar", "{\"desde\":5,\"hasta\":12}").status == 202
-        assert pc(.Post, "/api/videos/$id/recortar", "{\"desde\":5,\"hasta\":12}").status == 409
+        assert pc(.Post, "/api/videos/$id/editar", quedarse(5, 12)).status == 202
+        assert pc(.Post, "/api/videos/$id/editar", quedarse(5, 12)).status == 409
+        assert http.call(.Get, "/$id/video").status == 409 && http.call(.Get, "/$id/miniatura").status == 409
         preparar()?
         assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == "corto"
         assert dicho(http.call(.Get, "/$id/subtitulos.vtt")) == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nqueda\n"
-        assert std.sys.Fs.list("/datos/videos")?.len() == 2
+        assert textos(id)? == ["0.cuadro: captura de corto", "3000.cuadro: captura de corto", "jpg: jpeg de corto", "mp4: corto"]
+        assert base.cuadros(id)? == [0, 3000]
+        assert pc(.Delete, "/api/videos/$id").status == 204 && textos(id)?.is_empty()
+    }
+}
+
+test "tapar no mueve ni borra lo dicho" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = video_listo()?
+        assert pc(.Put, "/api/videos/$id/texto", TEXTO).status == 204
+        assert pc(.Post, "/api/videos/$id/editar", "{\"tapar\":[{\"x\":0,\"y\":0,\"ancho\":500,\"alto\":100,\"desde_ms\":0,\"hasta_ms\":9000}]}").status == 202
+        preparar()?
+        assert dicho(http.call(.Get, "/$id")).contains("Cuenta el secreto") && base.frases(id)?.len() == 3
+    }
+}
+
+test "lo que se rehízo se quita al preparar, también del texto y tras un reinicio" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        std.sys.Fs.make_dir_all("/datos/videos")?
+        let id = video_nuevo()?
+        assert tramo(id, 0, "abc").status == 204
+        let cierre = "{\"bytes\":3,\"voz_sola\":true,\"quitar\":[{\"desde_ms\":500,\"hasta_ms\":5500}]}"
+        assert pc(.Post, "/api/videos/$id/cerrar", cierre.replace("5500", "400")).status == 422
+        assert pc(.Post, "/api/videos/$id/cerrar", cierre).status == 202
+        // El texto puede llegar antes de que el video esté listo o después.
+        assert pc(.Put, "/api/videos/$id/texto", TEXTO).status == 204
+        barrer_restos(config())?
+        revisar(config(), ahora())?
+        preparar()?
+        for _ in 0..2 {
+            assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == "video hecho de abc sin ruido"
+            assert dicho(http.call(.Get, "/$id/subtitulos.vtt")) == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nprimera\n\n00:00:04.000 --> 00:00:05.000\nsegunda\n"
+            assert pc(.Put, "/api/videos/$id/texto", TEXTO).status == 204
+        }
     }
 }
 
 priv const TEXTO: str = "{\"frases\":[{\"desde_ms\":1000,\"hasta_ms\":2000,\"texto\":\"secreto\"},{\"desde_ms\":6000,\"hasta_ms\":7000,\"texto\":\"primera\"},{\"desde_ms\":9000,\"hasta_ms\":10000,\"texto\":\"segunda\"}],\"capitulos\":[{\"desde_ms\":0,\"titulo\":\"Uno\"},{\"desde_ms\":8000,\"titulo\":\"Dos\"},{\"desde_ms\":30000,\"titulo\":\"Oculto\"}],\"resumen\":\"Cuenta el secreto\",\"titulo_sugerido\":\"\"}"
 
-priv fn recortar_ya(id: str, desde: u64, hasta: u64) needs { Todo } fails { sql.Error, std.sys.IoError } {
-    assert pc(.Post, "/api/videos/$id/recortar", "{\"desde\":$desde,\"hasta\":$hasta}").status == 202
+/// La edición que deja solo de un segundo a otro.
+priv fn quedarse(desde: u64, hasta: u64) -> str {
+    std.json.encode(nucleo.Edicion { quitar: [nucleo.Tramo { desde_ms: 0, hasta_ms: desde * 1000 }, nucleo.Tramo { desde_ms: hasta * 1000, hasta_ms: 60_000 }] })
+}
+
+priv fn dejar_solo(id: str, desde: u64, hasta: u64) needs { Todo } fails { sql.Error, std.sys.IoError } {
+    assert pc(.Post, "/api/videos/$id/editar", quedarse(desde, hasta)).status == 202
     preparar()?
 }
 
-test "el texto que llega tarde no devuelve lo recortado" {
+test "el texto que llega tarde no devuelve lo quitado" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
         let igual = video_listo()?
         assert pc(.Put, "/api/videos/$igual/texto", TEXTO).status == 204
         assert dicho(http.call(.Get, "/$igual")).contains("Cuenta el secreto")
         for v in [id.clone(), igual.clone()] {
-            recortar_ya(v, 5, 12)?
-            recortar_ya(v, 3, 7)?
+            dejar_solo(v, 5, 12)?
+            dejar_solo(v, 3, 7)?
         }
         assert pc(.Put, "/api/videos/$id/texto", TEXTO).status == 204
         for v in [id.clone(), igual.clone()] {
@@ -309,37 +373,41 @@ test "el texto que llega tarde no devuelve lo recortado" {
     }
 }
 
-test "un recorte que falla se le dice a la dueña hasta que uno salga bien" {
+test "una edición que falla deja el video entero y se le dice a la dueña hasta que una salga bien" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
-        let aviso = "No se pudo recortar"
+        let aviso = "class=\"aviso-estado\" role=\"alert\""
         assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
         std.sys.write_text("/datos/videos/$id.mp4", "malo")?
-        recortar_ya(id, 5, 12)?
+        let antes = textos(id)?
+        dejar_solo(id, 5, 12)?
         assert estado_de(id) == "{\"estado\":\"listo\"}"
+        assert textos(id)? == antes && base.cuadros(id)? == [0, 9000]
         for _ in 0..2 { assert dicho(pc(.Get, "/biblioteca/$id")).contains(aviso) }
         assert !dicho(http.call(.Get, "/$id")).contains(aviso) && !dicho(http.call(.Get, "/$id/estado")).contains("fall")
         std.sys.write_text("/datos/videos/$id.mp4", "bueno")?
-        recortar_ya(id, 5, 12)?
+        dejar_solo(id, 5, 12)?
         assert !dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
 
-        // Un corte de luz antes de empezar tampoco recortó nada.
-        cortar_en(id, .Procesando, [("mp4", "entero"), ("recorte", "{\"desde\":5,\"hasta\":6}")])?
+        // Un corte de luz antes de empezar tampoco quitó nada.
+        cortar_en(id, .Procesando, [("mp4", "entero"), ("edicion", EDITA)])?
         revisar(config(), ahora())?
         assert dicho(pc(.Get, "/biblioteca/$id")).contains(aviso)
     }
 }
 
+priv const EDITA: str = "{\"quitar\":[{\"desde_ms\":0,\"hasta_ms\":5000}],\"primera\":false}"
+
 /// Deja los archivos y el estado como los dejaría un corte en ese punto.
 priv fn cortar_en(id: str, e: nucleo.Estado, archivos: Vec<(str, str)>) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     base.poner_estado(id, e)?
-    for clase in ["mp4", "jpg"] { quitar("/datos/videos/$id.$clase")? }
+    for clase in ["mp4", "jpg", "0.cuadro", "9000.cuadro"] { quitar("/datos/videos/$id.$clase")? }
     for a in archivos { std.sys.write_text("/datos/videos/$id.${a.0}", a.1)? }
 }
 
 test "tras un corte se retoma donde iba" {
     provide { Prueba, App.OpenLoom(config()) } {
-        let pide = ("recorte", "{\"desde\":5,\"hasta\":12}")
+        let pide = ("edicion", EDITA)
         let casos: Vec<(nucleo.Estado, Vec<(str, str)>, str)> = [
             (.Procesando, [("subida", "abc")], "video hecho de abc")
             (.Procesando, [("crudo", "abc")], "video hecho de abc")
@@ -348,7 +416,8 @@ test "tras un corte se retoma donde iba" {
             (.Procesando, [("mp4", "entero"), pide.clone()], "entero")
             (.Procesando, [("crudo", "entero"), pide.clone()], "corto")
             (.Procesando, [("crudo", "entero"), pide.clone(), ("mp4", "corto")], "corto")
-            (.Listo, [("crudo", "entero"), pide.clone(), ("mp4", "corto"), ("1.mini", "resto")], "corto")
+            (.Procesando, [("crudo", "entero"), pide.clone(), ("mp4", "corto"), ("jpg", "x"), ("7.cuadro", "x"), ("1.8.captura", "x")], "corto")
+            (.Listo, [("crudo", "entero"), pide.clone(), ("mp4", "corto"), ("0.cuadro", "captura de corto"), ("9000.cuadro", "captura de corto"), ("1.mini", "resto"), ("1.8.captura", "x")], "corto")
         ]
         for caso in casos {
             let id = video_listo()?
@@ -358,7 +427,8 @@ test "tras un corte se retoma donde iba" {
             preparar()?
             revisar(config(), ahora())?
             assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == caso.2
-            for f in std.sys.Fs.list("/datos/videos")? { assert f.name.ends_with(".mp4") || f.name.ends_with(".jpg") }
+            for t in textos(id)? { assert t.starts_with("mp4: ") || t.starts_with("jpg: ") || t.contains(".cuadro: captura de ") }
+            for ms in base.cuadros(id)? { assert std.sys.Fs.exists("/datos/videos/$id.$ms.cuadro")? }
         }
     }
 }

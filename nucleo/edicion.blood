@@ -1,0 +1,172 @@
+/// Cambiar un video por dentro (spec 06): qué se quita, dónde queda cada momento y qué texto sobrevive.
+namespace nucleo
+
+pub const QUITAR_MAX: u64 = 500
+pub const TAPAR_MAX: u64 = 20
+pub const QUEDA_MIN_MS: u64 = 1000
+/// Más de once días: ningún video llega. Un trozo que acaba aquí es «hasta el final».
+pub const FIN_MS: u64 = 1_000_000_000
+
+/// Lo que puede sobrar en una punta sin que se note: un reloj redondeado no debe dejar un resto.
+priv const PUNTA_MS: u64 = 50
+/// La voz que puede perder una frase que se queda, si no se sabe la hora de sus palabras.
+priv const FUERA_MAX_MS: u64 = 500
+
+pub struct MalaEdicion { pub causa: str }
+
+/// Los trozos quitados de un video, en orden y sin tocarse. Todo lo que va por tiempo se mueve con esto.
+@derive(Eq, Show)
+pub struct Cortes { pub tramos: Vec<Tramo> }
+
+pub fn Cortes.de(quitar: Vec<Tramo>) -> Cortes {
+    let orden = quitar.clone()
+    orden.sort_by { a, b => a.desde_ms.cmp(b.desde_ms) }
+    let tramos: Vec<Tramo> = []
+    for t in orden {
+        if t.desde_ms >= t.hasta_ms { continue }
+        let n = tramos.len()
+        if n > 0 && t.desde_ms <= tramos[n - 1].hasta_ms {
+            tramos[n - 1].hasta_ms = std.num.max(tramos[n - 1].hasta_ms, t.hasta_ms)
+        } else {
+            tramos.push(t)
+        }
+    }
+    Cortes { tramos }
+}
+
+/// Cuánto se quita entre dos momentos.
+pub fn Cortes.quitado(c: Cortes, desde: u64, hasta: u64) -> u64 {
+    let suma: u64 = 0
+    for t in c.tramos {
+        let a = std.num.max(t.desde_ms, desde)
+        let b = std.num.min(t.hasta_ms, hasta)
+        if a < b { suma += b - a }
+    }
+    suma
+}
+
+/// Dónde queda un momento. Uno quitado pasa a donde se juntan los dos lados.
+pub fn Cortes.llevar(c: Cortes, ms: u64) -> u64 { ms - c.quitado(0, ms) }
+
+/// Dónde queda lo que se apuntó en ese segundo; `None` si se quitó entero.
+pub fn Cortes.segundo(c: Cortes, s: u64) -> Option<u64> {
+    let ms = s * 1000
+    if c.quitado(ms, ms + 1000) == 1000 { .None } else { .Some(c.llevar(ms) / 1000) }
+}
+
+/// La edición lista para hacerse: en orden, junta y dentro del video.
+pub fn normalizar(e: Edicion, duracion_ms: u64) -> Edicion fails { MalaEdicion } {
+    if e.quitar.len() > QUITAR_MAX { fail MalaEdicion { causa: "Son demasiados trozos: caben $QUITAR_MAX." } }
+    if e.tapar.len() > TAPAR_MAX { fail MalaEdicion { causa: "Son demasiadas zonas tapadas: caben $TAPAR_MAX." } }
+    let quitar: Vec<Tramo> = []
+    for t in e.quitar {
+        if t.desde_ms > t.hasta_ms { fail MalaEdicion { causa: "Un trozo acaba antes de empezar." } }
+        if dentro(t, duracion_ms) is .Some(d) { quitar.push(d) }
+    }
+    let c = Cortes.de(quitar)
+    if duracion_ms < c.quitado(0, duracion_ms) + QUEDA_MIN_MS { fail MalaEdicion { causa: "Tiene que quedar al menos un segundo de video." } }
+    let tapar: Vec<Tapado> = []
+    for z in e.tapar {
+        let cabe = z.x < 1000 && z.y < 1000 && z.ancho > 0 && z.alto > 0 && z.ancho <= 1000 - z.x && z.alto <= 1000 - z.y
+        if !cabe { fail MalaEdicion { causa: "Una zona tapada se sale del cuadro." } }
+        if z.desde_ms >= z.hasta_ms { fail MalaEdicion { causa: "Una zona tapada acaba antes de empezar." } }
+        if dentro(Tramo { desde_ms: z.desde_ms, hasta_ms: z.hasta_ms }, duracion_ms) is .Some(d) {
+            tapar.push(Tapado { desde_ms: d.desde_ms, hasta_ms: d.hasta_ms, ..z })
+        }
+    }
+    Edicion { quitar: c.tramos.clone(), tapar }
+}
+
+/// `None` si empieza cuando el video ya acabó.
+priv fn dentro(t: Tramo, duracion_ms: u64) -> Option<Tramo> {
+    if t.desde_ms >= duracion_ms { return .None }
+    .Some(Tramo {
+        desde_ms: if t.desde_ms < PUNTA_MS { 0 } else { t.desde_ms }
+        hasta_ms: if t.hasta_ms > duracion_ms - std.num.min(PUNTA_MS, duracion_ms) { FIN_MS } else { t.hasta_ms }
+    })
+}
+
+/// Lo único que queda, si solo se quitan las puntas y no se tapa nada.
+pub fn Edicion.solo_puntas(e: Edicion) -> Option<Tramo> {
+    let queda = Tramo { desde_ms: 0, hasta_ms: FIN_MS }
+    if e.quitar.is_empty() || !e.tapar.is_empty() { return .None }
+    for t in e.quitar {
+        if t.desde_ms == 0 {
+            queda.desde_ms = t.hasta_ms
+        } else if t.hasta_ms == FIN_MS {
+            queda.hasta_ms = t.desde_ms
+        } else {
+            return .None
+        }
+    }
+    .Some(queda)
+}
+
+/// El texto de un video al que se le quitó eso. Si se fue algo dicho, tampoco quedan el resumen ni el
+/// título sugerido, que cuentan el video entero.
+pub fn mover_texto(t: Texto, c: Cortes) -> Texto {
+    let frases: Vec<Frase> = []
+    let se_fue_algo = false
+    for f in t.frases {
+        let queda = lo_que_queda(f, t, c)
+        if !(queda is .Some(q) && q == f.texto) { se_fue_algo = true }
+        if queda is .Some(texto) { frases.push(Frase { desde_ms: c.llevar(f.desde_ms), hasta_ms: c.llevar(f.hasta_ms), texto }) }
+    }
+    let silencios: Vec<Tramo> = []
+    for s in t.silencios {
+        let movido = Tramo { desde_ms: c.llevar(s.desde_ms), hasta_ms: c.llevar(s.hasta_ms) }
+        if movido.desde_ms < movido.hasta_ms { silencios.push(movido) }
+    }
+    Texto {
+        frases
+        capitulos: mover_capitulos(t.capitulos, c)
+        resumen: if se_fue_algo { "" } else { t.resumen.clone() }
+        titulo_sugerido: if se_fue_algo { "" } else { t.titulo_sugerido.clone() }
+        palabras: [Palabra { desde_ms: c.llevar(p.desde_ms), hasta_ms: c.llevar(p.hasta_ms), texto: p.texto.clone(), muletilla: p.muletilla } for p in t.palabras if sobrevive(p, c)]
+        silencios
+    }
+}
+
+/// Una palabra se queda si se oye más de la mitad.
+priv fn sobrevive(p: Palabra, c: Cortes) -> bool {
+    // Una sin duración sigue teniendo un sitio.
+    let hasta = std.num.max(p.hasta_ms, p.desde_ms + 1)
+    c.quitado(p.desde_ms, hasta) * 2 < hasta - p.desde_ms
+}
+
+/// Lo que dice la frase después de quitar, o `None` si se va entera.
+priv fn lo_que_queda(f: Frase, t: Texto, c: Cortes) -> Option<str> {
+    let perdido = c.quitado(f.desde_ms, std.num.max(f.hasta_ms, f.desde_ms + 1))
+    if perdido == 0 { return .Some(f.texto.clone()) }
+    let quedan: Vec<str> = []
+    let dichas: u64 = 0
+    for p in t.palabras {
+        let medio = (p.desde_ms + p.hasta_ms) / 2
+        if p.muletilla || medio < f.desde_ms || medio >= f.hasta_ms { continue }
+        dichas += 1
+        if sobrevive(p, c) { quedan.push(p.texto.clone()) }
+    }
+    if dichas > 0 {
+        if quedan.len() == dichas { return .Some(f.texto.clone()) }
+        return if quedan.is_empty() { .None } else { .Some(std.text.join(quedan, " ")) }
+    }
+    let callado: u64 = 0
+    for s in t.silencios {
+        let a = std.num.max(s.desde_ms, f.desde_ms)
+        let b = std.num.min(s.hasta_ms, f.hasta_ms)
+        if a < b { callado += c.quitado(a, b) }
+    }
+    if perdido > callado + FUERA_MAX_MS { .None } else { .Some(f.texto.clone()) }
+}
+
+/// Un capítulo dura hasta el siguiente: se va si se quitó entero.
+priv fn mover_capitulos(capitulos: Vec<Capitulo>, c: Cortes) -> Vec<Capitulo> {
+    let quedan: Vec<Capitulo> = []
+    for i in 0..capitulos.len() {
+        let desde = capitulos[i].desde_ms
+        let hasta = if i + 1 < capitulos.len() { capitulos[i + 1].desde_ms } else { FIN_MS }
+        if desde < hasta && c.quitado(desde, hasta) == hasta - desde { continue }
+        quedan.push(Capitulo { desde_ms: c.llevar(desde), titulo: capitulos[i].titulo.clone() })
+    }
+    quedan
+}

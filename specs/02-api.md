@@ -24,17 +24,17 @@
 | Ruta | Qué hace |
 |---|---|
 | `GET /biblioteca` | `?espacio=`, `?buscar=` |
-| `GET /biblioteca/{id}` | Ajustes, visitas, comentarios y recorte. Avisa si el último recorte falló |
+| `GET /biblioteca/{id}` | Ajustes, visitas, comentarios y edición. Avisa si la última edición falló |
 | `POST /api/videos` | `{titulo, espacio}` → `{id, enlace}`. 507 si no cabe |
 | `PATCH /api/videos/{id}/crudo` | Tramo binario con `OpenLoom-Posicion: N`. 204 con la nueva posición, o 409 con la que vale, ambas en `OpenLoom-Posicion` |
 | `GET /api/videos/{id}/crudo` | `OpenLoom-Posicion` actual, sin cuerpo |
-| `POST /api/videos/{id}/cerrar` | `{bytes}`. 202 si coincide, 409 si falta algo. Repetirla no hace nada |
+| `POST /api/videos/{id}/cerrar` | `{bytes, quitar, voz_sola}`; los dos últimos pueden faltar. 202 si coincide, 409 si falta algo, 422 si `quitar` no vale. Repetirla no hace nada |
 | `GET /api/videos` | Lista, con los mismos filtros |
 | `PATCH /api/videos/{id}` | Cualquier campo de `Cambios` |
 | `POST /api/videos/{id}/clave` | Genera una clave y la devuelve una sola vez |
 | `DELETE /api/videos/{id}/clave` | La quita |
-| `PUT /api/videos/{id}/texto` | `{frases, capitulos, resumen, titulo_sugerido}`, con los tiempos del original. Si el video ya se recortó, se le hacen los mismos recortes y no se guarda el resumen |
-| `POST /api/videos/{id}/recortar` | `{desde, hasta}` en segundos. Mueve también frases, capítulos, comentarios, reacciones y visitas, y vacía el resumen. `hasta` puede pasar del final hasta 1 s |
+| `PUT /api/videos/{id}/texto` | `{frases, capitulos, resumen, titulo_sugerido, palabras, silencios}`, con los tiempos del original; los dos últimos pueden faltar. Se le quita lo mismo que ya se le quitó al video. Si se fue algo dicho, no se guardan el resumen ni el título sugerido |
+| `POST /api/videos/{id}/editar` | `{quitar, tapar}` (spec 06). 202, 409 si no está listo, 422 si no cabe |
 | `DELETE /api/videos/{id}` | Borra fila y archivos |
 | `DELETE /api/comentarios/{n}` | Borra uno |
 

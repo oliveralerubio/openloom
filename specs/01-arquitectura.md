@@ -29,10 +29,12 @@ La captura y la compresión las hace `gpu-screen-recorder`, en la tarjeta gráfi
 |---|---|
 | Subir mientras se graba | Con `frag_keyframe+empty_moov+default_base_moof` el MP4 solo crece por el final: comprobado, cada copia parcial es prefijo exacto. Además sobrevive a un apagón |
 | Un archivo por video y tramos con posición | El servidor acepta un tramo solo si empieza donde termina lo que tiene. Repetir o reanudar es seguro y no hay trozos que ordenar |
-| Al cerrar, `ffmpeg -c copy +faststart` | Permite saltar a cualquier punto. La imagen no se recomprime |
-| Al cerrar, el sonido se lleva a −16 LUFS | Los micrófonos graban muy bajo: la primera grabación real salió a −40 |
-| Fotograma clave cada segundo | Recortar en el servidor sin recomprimir, con un error máximo de 1 s |
-| Recortar borra de verdad | Lo quitado no queda en el servidor, tampoco en el texto: el resumen se vacía y una frase con más de 0,5 s fuera se quita entera. Cada recorte se apunta y se repite sobre el texto que llegue después. El original sigue en el PC |
+| Al cerrar, `ffmpeg -c copy +faststart` | Permite saltar a cualquier punto. La imagen no se recomprime, salvo que al grabar se rehiciera algo por el medio |
+| Al cerrar, el sonido se lleva a −16 LUFS | Los micrófonos graban muy bajo: la primera grabación real salió a −40. Se mide antes y se sube todo por igual: `loudnorm` en una pasada dejaba el ruido de las pausas tan alto como la voz |
+| El ruido lo quita `arnndn` con los pesos de RNNoise 0.1 (BSD) | Con un ventilador y un siseo mezclados, el ruido de las pausas baja 14 dB; con `afftdn`, 1 o 2. La voz queda igual de parecida o más. Si falla, el video sale sin limpiar |
+| Las capturas para agentes se eligen mirando los fotogramas clave en 64×36 grises | Barato, y distingue un menú que se abre y se queda de la cámara, que no para |
+| Fotograma clave cada segundo | Quitar las puntas en el servidor sin recomprimir: la imagen empieza como mucho 1 s después que el sonido |
+| Editar borra de verdad | Lo quitado y lo tapado no quedan en el servidor, tampoco en la miniatura, las capturas ni el texto (spec 06). Lo quitado se apunta y se repite sobre el texto que llegue después. El original sigue en el PC |
 | La cámara la muestra `burbuja` y se graba como parte de la pantalla | Lo que ves es lo que sale, y puedes moverla |
 | La contraseña de la dueña la pide Caddy | Su `bcrypt` está auditado; la criptografía de Blood, no |
 | TLS en Caddy | Lo mismo |
@@ -40,11 +42,13 @@ La captura y la compresión las hace `gpu-screen-recorder`, en la tarjeta gráfi
 ## Estados de un video
 
 ```
-Grabando ──cerrar──► Procesando ──► Listo ◄──► Procesando (recorte)
+Grabando ──cerrar──► Procesando ──► Listo ◄──► Procesando (edición)
 cualquiera ── borrar ──► no existe
 ```
 
-Si `ffmpeg` falla, pasa a `Fallido` y se conserva lo subido. Si falla un recorte, vuelve a `Listo` entero, y los ajustes lo dicen hasta que uno salga bien.
+Si `ffmpeg` falla, pasa a `Fallido` y se conserva lo subido. Si falla una edición, vuelve a `Listo` entero, y los ajustes lo dicen hasta que una salga bien.
+
+Lo que hay que hacerle a un video espera en `{id}.edicion`, junto a su crudo: un reinicio lo repite igual. Nadie lo ve hasta que la base lo pone en `Listo`, cuando ya se cambiaron el video, la miniatura y las capturas.
 
 Una subida a medias espera a su PC hasta que el video caduca. Solo el PC la cierra.
 

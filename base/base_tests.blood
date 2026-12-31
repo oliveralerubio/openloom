@@ -66,10 +66,13 @@ test "lo recibido, el estado y las medidas se guardan" {
         assert bytes_guardados()? == 1000
         poner_estado(A, .Procesando)?
         assert video(A)?.estado == "procesando"
-        terminar(A, Medidas { bytes: 950, duracion_ms: 61_000, ancho: 1280, alto: 720 })?
+        terminar(A, Medidas { bytes: 950, duracion_ms: 61_000, ancho: 1280, alto: 720 }, [0, 9000], [])?
         let v = video(A)?
         assert v.estado == "listo" && v.bytes == 950 && v.duracion_ms == 61_000 && v.ancho == 1280 && v.alto == 720
-        assert video(B)?.estado == "grabando"
+        assert cuadros(A)? == [0, 9000] && edicion_fallida(A)? == false
+        edicion_fallo(A, [0])?
+        assert cuadros(A)? == [0] && edicion_fallida(A)? && video(A)?.estado == "listo"
+        assert video(B)?.estado == "grabando" && en_estado(.Grabando)? == [B]
     }
 }
 
@@ -176,7 +179,9 @@ test "el texto se sustituye entero y no pisa un título propio" {
     }
 }
 
-test "recortar mueve el texto, los comentarios, las reacciones y las visitas de ese video" {
+priv fn t(desde_ms: u64, hasta_ms: u64) -> nucleo.Tramo { nucleo.Tramo { desde_ms, hasta_ms } }
+
+test "quitar mueve el texto, los comentarios, las reacciones y las visitas de ese video" {
     provide { Prueba } {
         for id in [A, B] {
             nuevo(id, "x", "personal", HOY)?
@@ -188,11 +193,11 @@ test "recortar mueve el texto, los comentarios, las reacciones y las visitas de 
             for (sesion, s) in [("corta", 4u64), ("media", 15u64), ("larga", 30u64)] { visitar(id, nucleo.VisitaNueva { sesion: sesion.clone(), segundo: s }, HOY)? }
         }
         poner_estado(A, .Procesando)?
-        recortar(A, nucleo.Recorte { desde: 10, hasta: 20 }, Medidas { bytes: 7, duracion_ms: 10_000, ancho: 640, alto: 360 })?
+        terminar(A, Medidas { bytes: 7, duracion_ms: 10_000, ancho: 640, alto: 360 }, [], [t(0, 10_000), t(20_000, nucleo.FIN_MS)])?
         assert frases(A)? == [frase(0, 1000, "cruza"), frase(5000, 6000, "dentro")]
         assert capitulos(A)? == [nucleo.Capitulo { desde_ms: 0, titulo: "Inicio" }, nucleo.Capitulo { desde_ms: 2000, titulo: "Demo" }]
-        assert ["${c.texto}@${c.segundo}" for c in comentarios(A)?] == ["s10@0", "s11@1", "s20@10"]
-        assert [r.segundo for r in reacciones(A)?] == [0, 1, 10]
+        assert ["${c.texto}@${c.segundo}" for c in comentarios(A)?] == ["s10@0", "s11@1"]
+        assert [r.segundo for r in reacciones(A)?] == [0, 1]
         assert [v.segundo for v in visitas(A)?] == [10, 5, 0]
         assert video(A)?.estado == "listo" && video(A)?.duracion_ms == 10_000 && video(A)?.bytes == 7 && video(A)?.resumen.is_empty()
         assert ids(.None, "antes")? == "b"
@@ -259,10 +264,9 @@ test "borrar se lleva todo lo del video y nada de los demás" {
 test "cambiar algo de un video que no existe falla sin dejar nada" {
     provide { Prueba } {
         let m = Medidas { bytes: 1, duracion_ms: 1, ancho: 1, alto: 1 }
-        assert no_existe(try poner_estado(A, .Listo)) && no_existe(try recibir(A, 1)) && no_existe(try terminar(A, m))
+        assert no_existe(try poner_estado(A, .Listo)) && no_existe(try recibir(A, 1)) && no_existe(try terminar(A, m, [], [t(0, 1)]))
         assert no_existe(try cambiar(A, sin_cambios(), HOY)) && no_existe(try quitar_huella(A)) && no_existe(try borrar(A))
         assert no_existe(try poner_texto(A, texto([frase(0, 1, "x")], ""))) && frases(A)?.is_empty()
-        assert no_existe(try recortar(A, nucleo.Recorte { desde: 0, hasta: 1 }, m))
         assert (try comentar(A, comentario("c", 1), HOY)) is .Err(.ForeignKeyViolation)
     }
 }
@@ -288,12 +292,41 @@ test "lo guardado en un archivo sigue ahí al volver a abrirlo" {
     }
 }
 
-test "tras un recorte no se aplica el título sugerido" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, AlDia } {
-        crear("a", nucleo.Nuevo { titulo: "Demo", espacio: "personal" }, 0)?
-        recortar("a", nucleo.Recorte { desde: 1, hasta: 2 }, Medidas { bytes: 1, duracion_ms: 1000, ancho: 1, alto: 1 })?
-        poner_texto("a", nucleo.Texto { frases: [], capitulos: [], resumen: "", titulo_sugerido: "Lo quitado" })?
-        let .Some(v) = leer("a")? else { assert false; return }
-        assert v.titulo == "Demo"
+priv fn p(desde_ms: u64, hasta_ms: u64, texto: str) -> nucleo.Palabra {
+    nucleo.Palabra { desde_ms, hasta_ms, texto: texto.clone(), muletilla: false }
+}
+
+test "el texto que llega tarde queda como si hubiera llegado antes" {
+    provide { Prueba } {
+        let entero = nucleo.Texto {
+            palabras: [p(0, 900, "uno"), p(5000, 5500, "dos"), p(5500, 6000, "tres"), p(8000, 9000, "cuatro")]
+            silencios: [t(1000, 5000), t(6000, 8000)]
+            ..texto([frase(0, 900, "uno"), frase(5000, 6000, "dos tres"), frase(8000, 9000, "cuatro")], "Sugerido")
+        }
+        let m = Medidas { bytes: 1, duracion_ms: 1, ancho: 1, alto: 1 }
+        for id in [A, B] { nuevo(id, "Demo", "personal", HOY)? }
+        poner_texto(A, entero)?
+        for id in [A, B] { terminar(id, m, [], [t(1500, 4500), t(6100, 7900)])? }
+        poner_texto(B, entero)?
+        for id in [A, B] {
+            assert video(id)?.resumen == "Un resumen" && video(id)?.titulo == "Sugerido"
+            assert silencios(id)? == [t(1000, 2000), t(3000, 3200)]
+        }
+        for id in [A, B] { terminar(id, m, [], [t(2000, 2500)])? }
+        poner_texto(B, entero)?
+        for id in [A, B] {
+            assert frases(id)? == [frase(0, 900, "uno"), frase(2000, 2500, "tres"), frase(2700, 3700, "cuatro")]
+            assert [x.texto.clone() for x in palabras(id)?] == ["uno", "tres", "cuatro"]
+            assert video(id)?.resumen.is_empty() && ids(.None, "dos")? == ""
+        }
+    }
+}
+
+test "tras quitar algo dicho no se aplica el título sugerido" {
+    provide { Prueba } {
+        nuevo(A, "Demo", "personal", HOY)?
+        terminar(A, Medidas { bytes: 1, duracion_ms: 1000, ancho: 1, alto: 1 }, [], [t(0, 1000)])?
+        poner_texto(A, texto([frase(0, 1000, "secreto")], "Lo quitado"))?
+        assert video(A)?.titulo == "Demo"
     }
 }

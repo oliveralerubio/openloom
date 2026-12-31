@@ -21,12 +21,13 @@ Nada cambia hasta pulsar «Aplicar». Antes se puede ver cómo queda.
 Una sola operación, `Edicion { quitar, tapar }`, sustituye a recortar. Todos los tiempos son del video tal como está ahora; primero se tapa y luego se quita. La usan los ajustes y también rehacer, que manda sus trozos al cerrar la subida.
 
 - `Tramo { desde_ms, hasta_ms }`. `Tapado { x, y, ancho, alto, desde_ms, hasta_ms }`, con la zona en milésimas del ancho y del alto.
-- El servidor ordena y junta los tramos. Tiene que quedar al menos 1 s. Como mucho 500 tramos y 20 zonas.
-- Quitar solo por las puntas, sin tapar nada, no recomprime. Lo demás sí, con un fotograma clave por segundo y sin que el sonido se desfase.
+- El servidor ordena y junta los tramos. Tiene que quedar al menos 1 s. Como mucho 500 tramos y 20 zonas. Un tramo que acaba a menos de 50 ms del final, o después, llega hasta el final.
+- Quitar solo por las puntas, sin tapar nada, no recomprime, salvo un archivo con fotogramas B, que dejaría alguno de después del corte. Lo demás sí: a 30 fotogramas por segundo, uno clave cada segundo, y sin que el sonido se desfase (con 300 cortes, 17 ms como mucho). Cada corte del sonido lleva un fundido de 5 ms.
+- Lo que se rehízo al grabar se quita la primera vez que se prepara el video, y se apunta como cualquier edición.
 - **Lo quitado y lo tapado no quedan en el servidor**: ni en el video, ni en la miniatura, ni en las capturas, ni en el texto. Mientras se aplica, el video no se ve.
 - Tapar no se puede deshacer mirando el resultado: la zona se reduce a manchas de 40 px o más antes de suavizarla.
-- Los tiempos de frases, palabras, silencios, capítulos, comentarios, reacciones y visitas se mueven con el video. Comentarios y reacciones de un trozo quitado se borran.
-- Con palabras, una frase se queda con las que sobreviven. Sin ellas, se quita entera si pierde más de 0,5 s de voz. El resumen se vacía si se quitó algo dicho, no si solo fueron silencios o zonas.
+- Los tiempos de frases, palabras, silencios, capítulos, comentarios, reacciones y visitas se mueven con el video. Comentarios y reacciones se borran si se quitó entero el segundo en que están. Un capítulo se va si se quitó entero.
+- Con palabras, una frase se queda con las que sobreviven: aquellas de las que se oye más de la mitad. Sin ellas, se quita entera si pierde más de 0,5 s de voz. El resumen se vacía, y no se aplica el título sugerido, si se quitó algo dicho, no si solo fueron silencios o zonas.
 - Cada edición se apunta y se repite sobre el texto que llegue después.
 - Si falla, el video vuelve entero y los ajustes lo dicen.
 
@@ -44,7 +45,7 @@ Las muletillas se marcan, no se borran: en los subtítulos no salen, en el edito
 | `GET /{id}/cuadro/{ms}` | JPEG de ese momento |
 
 - Pasan por la misma puerta que el video. La página lo anuncia con `<link rel="alternate" type="text/markdown">`.
-- Las capturas se hacen al preparar el video, no al pedirlas: una por cambio visible, al menos una cada 16 s y como mucho 60. Van repartidas si sobran.
+- Las capturas se hacen al preparar el video, no al pedirlas: una por cambio visible, al menos una cada 16 s y como mucho 60. Van repartidas si sobran. Cambio es lo que difiere de la última captura en más o menos 85×85 px de 1080p y ya se quedó quieto.
 - No lleva comentarios: los escribe cualquiera y un agente podría obedecerlos.
 - `openloom agente [ID]` baja lo mismo a una carpeta del PC, con las imágenes, y dice su ruta. Sirve también para videos con clave o de invitados, y copia el texto para el agente.
 

@@ -134,9 +134,6 @@ pub struct Novedad.Comentario { pub autor: str, pub texto: str }
 pub struct Novedades { pub hasta: i64, pub videos: Vec<Novedad> }
 
 @derive(std.Json, Eq, Show)
-pub struct Recorte { pub desde: u64, pub hasta: u64 }
-
-@derive(std.Json, Eq, Show)
 pub struct Clave { pub clave: str }
 
 @derive(std.Json, Eq, Show)

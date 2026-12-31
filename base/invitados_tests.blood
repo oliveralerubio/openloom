@@ -8,7 +8,7 @@ priv fn con_invitados(correos: Vec<str>) -> Vec<nucleo.Invitado> needs { sql.Db 
     invitar(A, correos)?
 }
 
-test "la versión 2 con datos pasa a la 3 sin perder nada" {
+test "la versión 2 con datos pasa a la última sin perder nada" {
     provide { std.sys.Host, sql.sqlite.Memory } {
         let _ = sql.migrate([
             sql.Migration { version: 1, name: "inicio", up: VERSION_1 }
@@ -19,12 +19,16 @@ test "la versión 2 con datos pasa a la 3 sin perder nada" {
                 VALUES(${v.0}, 'Hola', 'hola', 'personal', 'listo', $HOY, ${HOY + 5}, ${v.1})".exec()?
         }
         let _ = sql"INSERT INTO visita(video, sesion, creada, segundo) VALUES($A, 's', $HOY, 7)".exec()?
+        let _ = sql"INSERT INTO recorte(video, desde, hasta) VALUES($B, 5, 12), ($B, 0, 3)".exec()?
         for vuelta in 0..2 {
             assert migrar()? == (if vuelta == 0 { 2u64 } else { 0 })
             assert video(A)?.acceso is .Enlace && video(A)?.visitas == 1 && video(A)?.titulo == "Hola"
             assert video(B)?.acceso is .Clave && puerta(B)? is .Clave("sal.huella")
         }
         assert invitar(B, [ANA])?.len() == 1
+        // Los recortes de antes se repiten sobre el texto que llegue ahora.
+        poner_texto(B, texto([frase(4000, 5000, "fuera"), frase(6000, 7000, "queda"), frase(9000, 10_000, "tampoco")], ""))?
+        assert frases(B)? == [frase(1000, 2000, "queda")]
         // Así decide quién pasa un servidor de la versión 2: tiene que verlo cerrado.
         solo_invitados(A, true)?
         assert sql"SELECT huella IS NOT NULL FROM video WHERE id = $A".scalar<bool>()?
@@ -111,12 +115,12 @@ test "los avisos dejan sitio para los códigos y el día tiene un tope" {
     }
 }
 
-test "recortar mueve también hasta dónde vio cada invitado" {
+test "quitar mueve también hasta dónde vio cada invitado" {
     provide { Prueba } {
         let n = con_invitados([ANA])?[0].n
         assert ver_invitado(A, n, 30, HOY)? && ver_invitado(A, n, 4, HOY + 5)?
         assert invitados(A)?[0].segundo == 30 && invitados(A)?[0].visto == .Some(HOY + 5)
-        recortar(A, nucleo.Recorte { desde: 5, hasta: 20 }, Medidas { bytes: 1, duracion_ms: 15_000, ancho: 1, alto: 1 })?
+        terminar(A, Medidas { bytes: 1, duracion_ms: 15_000, ancho: 1, alto: 1 }, [], [t(0, 5000), t(20_000, nucleo.FIN_MS)])?
         assert invitados(A)?[0].segundo == 15
     }
 }

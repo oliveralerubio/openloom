@@ -1,0 +1,74 @@
+/// De una edición a los filtros de `ffmpeg`. Aquí solo entran números que ya pasaron por `normalizar`.
+namespace servidor
+
+/// Medio fotograma, a 30 por segundo: el que cae justo antes de un corte ya puede enseñar lo quitado.
+priv const ANTES_MS: u64 = 17
+/// Lo que una zona se tapa de más por cada lado, por lo mismo.
+priv const HOLGURA_MS: u64 = 40
+/// Lo que tarda el sonido en apagarse y volver en cada corte, para que no suene un chasquido.
+priv const FUNDIDO_MS: u64 = 5
+
+/// La hoja del hueco en que cae `ld(0)`, buscando por mitades: con 500 cortes son nueve preguntas y no 500.
+/// Hay una hoja más que inicios.
+priv fn buscar(inicios: [u64], hojas: [str]) -> str {
+    if inicios.is_empty() { return hojas[0].clone() }
+    let m = inicios.len() / 2
+    "if(lt(ld(0),${inicios[m]}),${buscar(inicios[0..m], hojas[0..m + 1])},${buscar(inicios[m + 1..inicios.len()], hojas[m + 1..hojas.len()])})"
+}
+
+/// Lo mismo que `Cortes.llevar`, para `ffmpeg`: a dónde va el milisegundo `ld(0)`, o -1 si se quita.
+priv fn hora_nueva(tramos: Vec<nucleo.Tramo>, antes: u64) -> str {
+    let hojas: Vec<str> = ["ld(0)"]
+    let quitado: u64 = 0
+    for t in tramos {
+        quitado += t.hasta_ms - t.desde_ms
+        hojas.push("if(lt(ld(0),${t.hasta_ms}),-1,ld(0)-$quitado)")
+    }
+    buscar([t.desde_ms - std.num.min(antes, t.desde_ms) for t in tramos], hojas)
+}
+
+/// Los milisegundos de `ld(0)` al corte más cercano.
+priv fn hasta_el_corte(tramos: Vec<nucleo.Tramo>) -> str {
+    let hojas: Vec<str> = ["(${tramos[0].desde_ms}-ld(0))"]
+    for i in 0..tramos.len() {
+        let desde = "ld(0)-${tramos[i].hasta_ms}"
+        hojas.push(if i + 1 < tramos.len() { "min($desde,${tramos[i + 1].desde_ms}-ld(0))" } else { "($desde)" })
+    }
+    buscar([t.desde_ms for t in tramos], hojas)
+}
+
+/// Vacío si no hay nada que cambiar. Primero se tapa, con los tiempos de antes, y luego se quita.
+/// `@AN@` y `@AL@` son el ancho y el alto, que pone el guion.
+priv fn filtro_video(e: nucleo.Edicion) -> str {
+    if e.quitar.is_empty() && e.tapar.is_empty() { return "" }
+    let s = "fps=30,settb=1/1000"
+    for i in 0..e.tapar.len() { s.push(tapar(e.tapar[i], i)) }
+    if !e.quitar.is_empty() {
+        let hora = hora_nueva(e.quitar, ANTES_MS)
+        s.push(",select='st(0,round(t*1000));gte($hora,0)',setpts='st(0,round(T*1000));$hora'")
+    }
+    s.push(",fps=30,format=yuv420p")
+    s
+}
+
+/// Reduce la zona a manchas de 40 px o más, que ya no dicen nada, y las vuelve a estirar.
+priv fn tapar(z: nucleo.Tapado, i: u64) -> str {
+    let (x, ancho) = lados(z.x, z.ancho, "@AN@")
+    let (y, alto) = lados(z.y, z.alto, "@AL@")
+    let desde = z.desde_ms - std.num.min(z.desde_ms, HOLGURA_MS)
+    ",split[a$i][b$i];[b$i]crop=w='$ancho':h='$alto':x='$x':y='$y',scale=w='max(1,floor(iw/40))':h='max(1,floor(ih/40))':flags=area,scale=w='$ancho':h='$alto':flags=bilinear[c$i];[a$i][c$i]overlay=x='$x':y='$y':enable='between(t*1000,$desde,${z.hasta_ms + HOLGURA_MS})'"
+}
+
+/// Dónde empieza y cuánto mide, en píxeles pares hacia fuera: el color va de dos en dos.
+priv fn lados(desde: u64, largo: u64, total: str) -> (str, str) {
+    let inicio = "2*floor($desde*$total/2000)"
+    (inicio.clone(), "min(2*ceil(${desde + largo}*$total/2000),$total)-$inicio")
+}
+
+/// Vacío si no se quita nada; si no, acaba en coma para seguir la cadena. El sonido se corta por
+/// milisegundos exactos, no por bloques: así no se desfasa aunque haya cientos de cortes.
+/// Cuenta con que llega a 48 kHz y desde cero, como lo deja el guion.
+priv fn filtro_sonido(e: nucleo.Edicion) -> str {
+    if e.quitar.is_empty() { return "" }
+    "aeval='st(0,t*1000);val(ch)*clip(${hasta_el_corte(e.quitar)}/$FUNDIDO_MS,0,1)':c=same,asetnsamples=48:p=0,aselect='st(0,round(t*1000));gte(${hora_nueva(e.quitar, 0)},0)',asetpts=N/SR/TB,"
+}

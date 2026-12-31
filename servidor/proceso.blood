@@ -2,10 +2,24 @@
 /// espera por él. Todo el estado está en la base y en los archivos: tras un corte se repite igual.
 namespace servidor
 
-/// `corte` vacío deja el video entero.
-pub struct Encargo { pub id: str, pub crudo: str, pub video: str, pub mini: str, pub corte: Option<nucleo.Recorte> }
+/// Lo que hay que hacerle a un crudo, tal como espera en `.edicion` a que le toque: sobrevive a un reinicio.
+@derive(std.Json)
+pub struct Trabajo {
+    pub quitar: Vec<nucleo.Tramo> = []
+    pub tapar: Vec<nucleo.Tapado> = []
+    /// Solo hay un micrófono: se le quita el ruido.
+    pub voz_sola: bool = false
+    /// Lo que se acaba de subir; si no, una edición de un video que ya se veía.
+    pub primera: bool = true
+}
 
-pub enum Marcha { Libre, Ocupado, Acabado { encargo: Encargo, medidas: Option<base.Medidas> } }
+/// `capturas` es el principio del nombre de cada una: sigue `.{ms}.captura`.
+pub struct Encargo { pub id: str, pub crudo: str, pub video: str, pub mini: str, pub capturas: str, pub trabajo: Trabajo }
+
+/// Lo que dejó un `ffmpeg` que acabó bien, con los milisegundos de cada captura en orden.
+pub struct Hecho { pub medidas: base.Medidas, pub cuadros: Vec<u64> }
+
+pub enum Marcha { Libre, Ocupado, Acabado { encargo: Encargo, hecho: Option<Hecho> } }
 
 /// Prepara un video cada vez.
 pub service Taller {
@@ -15,38 +29,101 @@ pub service Taller {
 }
 
 /// Deja el disco escrito antes de terminar, porque después se borra el crudo.
-/// Con un solo hilo, la miniatura de un video 4K pide 100 MB en vez de 300.
-/// Un recorte empieza en el primer fotograma clave desde el corte: sin `copypriorss 0` quedaría
-/// dentro del archivo, escondido, algo de lo que se quitó.
+///
+/// - Quitar solo las puntas no recomprime. Empieza en el primer fotograma clave desde el corte: sin
+///   `copypriorss 0` quedaría dentro del archivo, escondido, algo de lo que se quitó.
+/// - Al recomprimir, un solo hilo de lectura y mirar solo 5 fotogramas adelante dejan 1080p en 200 MB; con
+///   lo de fábrica son 300. Sin fotogramas B, el siguiente recorte por las puntas también puede copiar.
+/// - Si falla el sonido limpio se prueba sin limpiar, y luego sin tocar el volumen: el video siempre sale.
+/// - Las capturas miran solo los fotogramas clave, en 64x36 grises. Cuenta como cambio lo que difiere de la
+///   última captura en 8 celdas o más y ya se quedó quieto. Lo que no para, como la cámara, no cuenta.
 priv const GUION: str = r##"
-crudo=$1 video=$2 mini=$3; shift 3
+crudo=$1 video=$2 mini=$3 capturas=$4 filtro=$5 cortes=$6 primera=$7 modelo=$8; shift 8
+# Con fotogramas B, copiar hasta un corte arrastra alguno de después.
+corte=''
+if [ $# -gt 0 ] && [ "$(ffprobe -v error -select_streams v:0 -show_entries stream=has_b_frames -of default=nw=1:nk=1 "$crudo")" = 0 ]; then
+  corte="$*" filtro='' cortes=''
+fi
+case $filtro in *@AN@*)
+  # Como sale del decodificador: uno grabado de pie viene girado.
+  medida=$(ffmpeg -nostdin -v error -i "$crudo" -map 0:v:0 -frames:v 1 -f framecrc - | sed -n 's/^#dimensions 0: //p')
+  filtro=$(printf %s "$filtro" | sed "s/@AN@/${medida%x*}/g; s/@AL@/${medida#*x}/g") ;;
+esac
+ritmo=aresample=48000:async=1:first_pts=0
 pasar() {
-  nice ffmpeg -nostdin -v error -y $corte -i "$crudo" -map 0:v:0 -map '0:a?' -c copy "$@" -copypriorss 0 \
-    -avoid_negative_ts make_zero -movflags +faststart -f mp4 "$video"
+  nice ffmpeg -nostdin -v error -y -threads 1 -filter_threads 1 $corte -i "$crudo" -map 0:v:0 -map '0:a?' -map_chapters -1 -c copy \
+    ${filtro:+-vf "$filtro" -c:v libx264 -preset veryfast -crf 20 -g 30 -bf 0 -threads 2 -x264-params rc-lookahead=5:sliced-threads=1:sync-lookahead=0} \
+    ${1:+-af "$ritmo,${1%,}" -c:a aac -b:a 160k -ar 48000} \
+    -copypriorss 0 ${corte:+-avoid_negative_ts make_zero} -movflags +faststart -f mp4 "$video"
 }
-corte="$*"
-# La voz queda a un volumen normal. Al recortar ya lo está.
-{ [ -z "$corte" ] && pasar -c:a aac -b:a 160k -ar 48000 -af loudnorm=I=-16:TP=-1.5:LRA=11; } || pasar || exit 1
+# Lo que lleva ese sonido a -16 LUFS subiéndolo todo por igual: loudnorm, sin medir antes, sube el ruido
+# de las pausas hasta el volumen de la voz.
+fuerza() {
+  [ "$primera" = 1 ] || return 0
+  nice ffmpeg -nostdin -hide_banner $corte -i "$crudo" -map 0:a:0 -af "$ritmo,${1}ebur128=framelog=verbose" -f null - 2>&1 | awk '
+    /^ *I: .*LUFS/ { i = $2 + 0 }
+    END { if (i < 0 && i > -69) { g = -16 - i; printf "volume=%.1fdB,alimiter=limit=0.84:level=0:latency=1,", (g > 30 ? 30 : g) } }'
+}
+# El filtro atrasa la voz 480 muestras.
+limpia=''
+[ ! -s "$modelo" ] || limpia="arnndn=m=$modelo:mix=0.85,atrim=start_sample=480,asetpts=PTS-STARTPTS,"
+antes=no
+for sonido in "$limpia$cortes" "$cortes" fin; do
+  if [ "$sonido" = fin ]; then sonido=$cortes; else sonido=$sonido$(fuerza "$sonido"); fi
+  [ "$sonido" != "$antes" ] || continue
+  antes=$sonido hecho=''
+  ! pasar "$sonido" || { hecho=1; break; }
+done
+[ -n "$hecho" ] || exit 1
 for en in 1 0; do
   [ -s "$mini" ] || nice ffmpeg -nostdin -v error -y -threads 1 -ss $en -i "$video" -frames:v 1 -vf "scale='min(960,iw)':-2" -f image2 -update 1 "$mini"
 done
 [ -s "$mini" ] || exit 1
-sync "$video"
+claves() { nice ffmpeg -nostdin -v error -y -threads 1 -filter_threads 1 -skip_frame nokey -i "$video" "$@"; }
+ojear="-map 0:v:0 -vf scale=64:36:flags=area,format=gray -fps_mode passthrough -enc_time_base 1:1000"
+cuales=$(
+  horas=$(claves $ojear -f framecrc - $ojear -f rawvideo "$capturas.grises.nuevo") &&
+  { printf '%s\n' "$horas"; od -An -v -tu1 -w2304 "$capturas.grises.nuevo"; } | awk '
+    function elegir() { sale[k++] = i - 1; ult = t[i]; for (c = 1; c <= 2304; c++) visto[c] = a[c] }
+    function juzgar(fin,   c, d, n) {
+      n = 0
+      for (c = 1; c <= 2304; c++) {
+        d = fin ? 0 : $c - a[c]
+        h[c] = (h[c] * 2 + (d > 2 || d < -2)) % 256
+        d = a[c] - visto[c]
+        if ((d > 6 || d < -6) && h[c] % 2 == 0 && (cambios[h[c]] < 4 || h[c] % 8 == 0)) n++
+      }
+      if (i == 1 || n >= 8 || (!fin && t[i + 1] - ult > 16000)) elegir()
+    }
+    BEGIN { for (x = 1; x < 256; x++) cambios[x] = cambios[int(x / 2)] + x % 2 }
+    /^#/ { next }
+    /0x/ { t[++m] = $3 + 0; next }
+    { if (i) juzgar(0); i++; for (c = 1; c <= 2304; c++) a[c] = $c }
+    END {
+      if (i) juzgar(1)
+      s = k > 60 ? 60 : k
+      for (j = 0; j < s; j++) printf "%seq(n,%d)", j ? "+" : "", sale[s < k ? int(j * (k - 1) / 59 + 0.5) : j]
+    }')
+rm -f "$capturas.grises.nuevo"
+[ -z "$cuales" ] || claves -map 0:v:0 -vf "select='$cuales',scale='min(1280,iw)':-2" -fps_mode passthrough -enc_time_base 1:1000 \
+  -c:v mjpeg -q:v 3 -f image2 -frame_pts 1 "$capturas.%d.captura" || rm -f "$capturas".*.captura
+for f in "$capturas".*.captura; do
+  [ ! -s "$f" ] || { sync "$f"; f=${f%.captura}; echo "cuadro=${f##*.}"; }
+done
+sync "$video" "$mini"
 exec ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration,size -of default=nw=1 "$video"
 "##
 
 priv linear struct EnMarcha { hijo: std.sys.IoChild, encargo: Encargo }
 
-pub layer Taller.Ffmpeg: Taller needs { std.sys.Process } {
+/// `modelo` es el archivo con el que se quita el ruido; si no está, la voz queda como se grabó.
+pub layer Taller.Ffmpeg(move modelo: str): Taller needs { std.sys.Process } {
     let actual: Shared<Mutex<Option<EnMarcha>>> = std.sync.Shared.new_mutex<Option<EnMarcha>>(.None)
     defer soltar(move actual)
 
     fn empezar(move e: Encargo) fails { std.sys.IoError } {
         let orden = std.sys.command("sh")
-        for a in ["-c", GUION, "openloom", e.crudo.clone(), e.video.clone(), e.mini.clone()] { std.sys.arg(mut orden, a) }
-        if e.corte is .Some(r) {
-            for a in ["-ss", "${r.desde}", "-to", "${r.hasta}"] { std.sys.arg(mut orden, a) }
-        }
+        for a in argumentos(e, modelo) { std.sys.arg(mut orden, a) }
         let opciones = std.sys.SpawnOptions.piped()
         opciones.stdin = .Null
         opciones.stderr = .Null
@@ -58,6 +135,20 @@ pub layer Taller.Ffmpeg: Taller needs { std.sys.Process } {
     fn mirar() -> Marcha {
         std.sync.Shared.with_mutex(actual) { mut a => mirar_hijo(mut a) }
     }
+}
+
+priv fn argumentos(e: Encargo, modelo: str) -> Vec<str> {
+    let t = e.trabajo
+    let edicion = nucleo.Edicion { quitar: t.quitar.clone(), tapar: t.tapar.clone() }
+    let a: Vec<str> = [
+        "-c", GUION, "openloom", e.crudo.clone(), e.video.clone(), e.mini.clone(), e.capturas.clone()
+        filtro_video(edicion), filtro_sonido(edicion), if t.primera { "1" } else { "" }, if t.voz_sola { modelo.clone() } else { "" }
+    ]
+    if edicion.solo_puntas() is .Some(queda) {
+        if queda.desde_ms > 0 { a.push("-ss"); a.push("${queda.desde_ms}ms") }
+        if queda.hasta_ms < nucleo.FIN_MS { a.push("-to"); a.push("${queda.hasta_ms}ms") }
+    }
+    a
 }
 
 /// Mata al que hubiera.
@@ -96,11 +187,12 @@ priv fn mirar_hijo(mut actual: Option<EnMarcha>) -> Marcha needs { std.sys.Proce
         try { while std.sys.IoChild.read_stdout_some(mut hijo, mut salida)? > 0 {} } catch { std.sys.IoError { .. } => salida.clear() }
     }
     std.sys.IoChild.abort(move hijo)
-    let medidas = leer_medidas(std.text.from_utf8_lossy(salida))
-    .Acabado { encargo, medidas }
+    let hecho = leer_hecho(std.text.from_utf8_lossy(salida))
+    .Acabado { encargo, hecho }
 }
 
-priv fn leer_medidas(texto: str) -> Option<base.Medidas> {
+priv fn leer_hecho(texto: str) -> Option<Hecho> {
+    let cuadros: Vec<u64> = []
     let m = base.Medidas { bytes: 0, duracion_ms: 0, ancho: 0, alto: 0 }
     for linea in texto.lines() {
         let partes = linea.split("=")
@@ -108,6 +200,7 @@ priv fn leer_medidas(texto: str) -> Option<base.Medidas> {
         match partes[0] {
             "width" => m.ancho = std.num.parse_u64(partes[1]) ?? 0
             "height" => m.alto = std.num.parse_u64(partes[1]) ?? 0
+            "cuadro" => cuadros.push(std.num.parse_u64(partes[1]) ?? 0)
             "size" => m.bytes = std.num.parse_u64(partes[1]) ?? 0
             "duration" => {
                 let s = std.num.parse_f64(partes[1]) ?? 0.0
@@ -116,26 +209,34 @@ priv fn leer_medidas(texto: str) -> Option<base.Medidas> {
             _ => {}
         }
     }
-    if m.duracion_ms > 0 && m.ancho > 0 && m.bytes > 0 { .Some(m) } else { .None }
+    cuadros.sort()
+    if m.duracion_ms > 0 && m.ancho > 0 && m.bytes > 0 { .Some(Hecho { medidas: m, cuadros }) } else { .None }
 }
 
 /// De `Grabando` a `Procesando`. El estado va antes que el archivo: `revisar` termina lo que un
 /// corte deje a medias.
-priv fn cerrar(c: Config, id: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+priv fn cerrar(c: Config, id: str, t: Trabajo) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    apuntar_trabajo(c, id, t)?
     base.poner_estado(id, .Procesando)?
     std.sys.Fs.rename(ruta(c, id, "subida"), ruta(c, id, "crudo"))?
 }
 
-/// El video entero pasa a ser el crudo del que sale el recortado, y al acabar se borra.
-priv fn empezar_recorte(c: Config, id: str, r: nucleo.Recorte) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+/// El video entero pasa a ser el crudo del que sale el editado, y al acabar se borra.
+priv fn empezar_edicion(c: Config, id: str, e: nucleo.Edicion) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     base.poner_estado(id, .Procesando)?
-    std.sys.Fs.write_durable(ruta(c, id, "recorte"), std.json.encode(r), .Stable)?
+    apuntar_trabajo(c, id, Trabajo { quitar: e.quitar.clone(), tapar: e.tapar.clone(), primera: false })?
     std.sys.Fs.rename(ruta(c, id, "mp4"), ruta(c, id, "crudo"))?
 }
 
-priv fn leer_recorte(c: Config, id: str) -> Option<nucleo.Recorte> needs { std.sys.Fs } {
-    let texto = std.sys.Fs.read_text(ruta(c, id, "recorte")) catch { std.sys.IoError | std.Malformed => return .None }
-    (try std.json.decode<nucleo.Recorte>(texto)).ok()
+priv fn apuntar_trabajo(c: Config, id: str, t: Trabajo) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(ruta(c, id, "edicion"), std.json.encode(t), .Stable)?
+}
+
+priv fn leer_trabajo(c: Config, id: str) -> Trabajo needs { std.sys.Fs } fails { std.sys.IoError } {
+    let archivo = ruta(c, id, "edicion")
+    if !std.sys.Fs.exists(archivo)? { return Trabajo {} }
+    let texto = std.sys.Fs.read_text(archivo) catch { std.sys.IoError { path, kind } => fail std.sys.io(kind, path), std.Malformed { .. } => fail std.sys.io(.Invalid, archivo) }
+    std.json.decode<Trabajo>(texto) catch { _ => fail std.sys.io(.Invalid, archivo) }
 }
 
 /// Una vuelta: recoge lo que acabó y empieza lo siguiente que espere.
@@ -143,86 +244,95 @@ priv fn girar(c: Config) needs { sql.Db, std.sys.Fs, std.sys.Clock, Taller } fai
     match move Taller.mirar() {
         .Ocupado => return
         .Libre => {}
-        .Acabado { encargo, medidas } => acabar(c, encargo, medidas)?
+        .Acabado { encargo, hecho } => acabar(c, encargo, hecho)?
     }
-    for f in std.sys.Fs.list(carpeta(c))? {
-        let (id, clase) = partir(f.name)
-        if clase != "crudo" || !en_estado(id, .Procesando)? { continue }
+    for id in base.en_estado(.Procesando)? {
+        let crudo = ruta(c, id, "crudo")
+        if !std.sys.Fs.exists(crudo)? { continue }
         // El nombre no se repite: tras un corte puede quedar vivo el `ffmpeg` anterior.
         let n = std.sys.Clock.wall().ns
         Taller.empezar(Encargo {
-            id: id.clone()
-            crudo: ruta(c, id, "crudo")
+            crudo
             video: ruta(c, id, "$n.nuevo")
             mini: ruta(c, id, "$n.mini")
-            corte: leer_recorte(c, id)
+            capturas: ruta(c, id, "$n")
+            trabajo: leer_trabajo(c, id)?
+            id: id.clone()
         })?
         return
     }
 }
 
-priv fn en_estado(id: str, e: nucleo.Estado) -> bool needs { sql.Db } fails { sql.Error } {
-    base.leer(id)? is .Some(v) && v.estado == e.nombre()
-}
-
-priv fn acabar(c: Config, e: Encargo, medidas: Option<base.Medidas>) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+priv fn acabar(c: Config, e: Encargo, hecho: Option<Hecho>) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     let id = e.id
     // Lo borraron mientras tanto.
-    if !en_estado(id, .Procesando)? {
-        quitar(e.video)?
-        return quitar(e.mini)?
-    }
-    let .Some(m) = medidas else {
-        quitar(e.video)?
-        quitar(e.mini)?
-        if e.corte.is_none() { return base.poner_estado(id, .Fallido)? }
+    if !base.en_estado(.Procesando)?.contains(id) { return quitar_intento(c, id)? }
+    let .Some(h) = hecho else {
+        quitar_intento(c, id)?
+        if e.trabajo.primera { return base.poner_estado(id, .Fallido)? }
         std.sys.Fs.rename(e.crudo, ruta(c, id, "mp4"))?
-        base.recorte_fallo(id)?
-        return quitar(ruta(c, id, "recorte"))?
+        dar_por_fallida(c, id)?
+        return quitar(ruta(c, id, "edicion"))?
     }
+    // Nadie lo ve hasta `terminar`, y para entonces no queda nada de antes.
     std.sys.Fs.rename(e.video, ruta(c, id, "mp4"))?
-    if std.sys.Fs.exists(e.mini)? { std.sys.Fs.rename(e.mini, ruta(c, id, "jpg"))? }
-    match e.corte {
-        .Some(r) => base.recortar(id, r, m)?
-        .None => base.terminar(id, m)?
-    }
+    std.sys.Fs.rename(e.mini, ruta(c, id, "jpg"))?
+    quitar_todos(c, archivos_de(c, id)?.filter { f => f.ends_with(".cuadro") })?
+    for ms in h.cuadros { std.sys.Fs.rename("${e.capturas}.$ms.captura", ruta(c, id, "$ms.cuadro"))? }
+    base.terminar(id, h.medidas, h.cuadros, e.trabajo.quitar)?
     quitar(e.crudo)?
-    quitar(ruta(c, id, "recorte"))?
+    quitar(ruta(c, id, "edicion"))?
 }
 
-/// `abc.crudo` son `abc` y `crudo`; de `abc.12.nuevo`, `abc` y `nuevo`.
-priv fn partir(nombre: str) -> (str, str) {
-    let partes = nombre.split(".")
-    (partes[0].clone(), partes[partes.len() - 1].clone())
+/// El video sigue como estaba, con las capturas que queden.
+priv fn dar_por_fallida(c: Config, id: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    let quedan: Vec<u64> = []
+    for ms in base.cuadros(id)? {
+        if std.sys.Fs.exists(ruta(c, id, "$ms.cuadro"))? { quedan.push(ms) }
+    }
+    base.edicion_fallo(id, quedan)?
+}
+
+priv fn es_intento(clase: str) -> bool { clase == "nuevo" || clase == "mini" || clase == "captura" }
+
+/// Lo que dejó un `ffmpeg` que no llegó al final.
+priv fn quitar_intento(c: Config, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    quitar_todos(c, archivos_de(c, id)?.filter { f => es_intento(partir(f).1) })?
 }
 
 /// La limpieza: lo caducado y los archivos que ya no son de nadie. También deja
 /// coherente lo que un corte dejó a medias, por eso corre antes de atender a nadie.
 priv fn revisar(c: Config, ahora: i64) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     for id in base.caducados(ahora)? { borrar_video(c, id)? }
+    // Una consulta por video y no por archivo: cada uno puede tener sesenta capturas.
+    let todos: Map<str, Vec<str>> = Map.new()
     for f in std.sys.Fs.list(carpeta(c))? {
-        let (id, clase) = partir(f.name)
-        let archivo = std.path.join(carpeta(c), f.name)
+        let id = partir(f.name).0
+        let suyos = todos.remove(id) ?? []
+        suyos.push(f.name.clone())
+        todos.insert(id, suyos)
+    }
+    for id in todos.keys_view() {
+        let suyos = todos.get_cloned(id) ?? []
         let .Some(v) = base.leer(id)? else {
-            std.sys.Fs.remove(archivo)?
+            quitar_todos(c, suyos)?
             continue
         }
-        let crudo = ruta(c, id, "crudo")
+        let subido = suyos.contains("$id.subida")
+        // Sin crudo, la edición no llegó a empezar.
+        let sin_empezar = suyos.contains("$id.mp4") && !suyos.contains("$id.crudo")
         match nucleo.Estado.leer(v.estado) {
-            .Some(.Procesando) if clase == "subida" => std.sys.Fs.rename(archivo, crudo)?
-            // Sin crudo, el recorte no llegó a empezar.
-            .Some(.Procesando) if clase == "mp4" => {
-                if !std.sys.Fs.exists(crudo)? { base.recorte_fallo(id)? }
-            }
-            .Some(.Listo) if clase != "mp4" && clase != "jpg" => std.sys.Fs.remove(archivo)?
+            .Some(.Procesando) if subido => std.sys.Fs.rename(ruta(c, id, "subida"), ruta(c, id, "crudo"))?
+            .Some(.Procesando) if sin_empezar => dar_por_fallida(c, id)?
+            .Some(.Listo) => quitar_todos(c, suyos.filter { f => !es_del_listo(partir(f).1) })?
             _ => {}
         }
     }
 }
 
+priv fn es_del_listo(clase: str) -> bool { clase == "mp4" || clase == "jpg" || clase == "cuadro" }
+
 /// Lo que dejó un `ffmpeg` al que le cortaron la luz. Solo al arrancar: después son del que corre.
 priv fn barrer_restos(c: Config) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for f in std.sys.Fs.list(carpeta(c))? {
-        if f.name.ends_with(".nuevo") || f.name.ends_with(".mini") { std.sys.Fs.remove(std.path.join(carpeta(c), f.name))? }
-    }
+    quitar_todos(c, [f.name.clone() for f in std.sys.Fs.list(carpeta(c))? if es_intento(partir(f.name).1)])?
 }

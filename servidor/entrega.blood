@@ -1,7 +1,7 @@
 /// El servidor en marcha: atiende, gira el taller y manda archivos enteros poco a poco.
 namespace servidor
 
-/// Un archivo que se está mandando entero. `inodo` delata que un recorte lo cambió a medias.
+/// Un archivo que se está mandando entero. `inodo` delata que una edición lo cambió a medias.
 priv struct Entrega { conexion: http.ConnId, archivo: str, inodo: u64, desde: u64, total: u64 }
 
 /// Lo que se lee de una vez, y lo más que espera en memoria por cada descarga.

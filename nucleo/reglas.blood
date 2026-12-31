@@ -1,4 +1,4 @@
-/// Reglas puras: ids, límites, recorte y subtítulos.
+/// Reglas puras: ids, límites y subtítulos.
 namespace nucleo
 
 pub const TRAMO_MAX: u64 = 8_388_608
@@ -87,42 +87,6 @@ pub fn una_linea(s: str) -> str {
 
 /// Las que se ofrecen bajo el video, en este orden.
 pub fn emojis() -> Vec<str> { ["👍", "❤️", "😂", "😮", "👏", "🎉"] }
-
-/// Lo que puede tener fuera del recorte una frase que se queda.
-priv const FUERA_MAX_MS: u64 = 500
-
-/// Las frases que quedan al recortar, movidas al nuevo principio. La que se sale más de
-/// `FUERA_MAX_MS` se quita entera: su texto diría lo que se quitó.
-pub fn recortar_frases(frases: Vec<Frase>, r: Recorte) -> Vec<Frase> {
-    let desde = r.desde * 1000
-    let hasta = r.hasta * 1000
-    let quedan: Vec<Frase> = []
-    for f in frases {
-        let fuera = std.num.max(f.desde_ms, desde) - f.desde_ms + f.hasta_ms - std.num.min(f.hasta_ms, hasta)
-        if f.hasta_ms > desde && f.desde_ms < hasta && fuera <= FUERA_MAX_MS {
-            quedan.push(Frase {
-                desde_ms: std.num.max(f.desde_ms, desde) - desde,
-                hasta_ms: std.num.min(f.hasta_ms, hasta) - desde,
-                texto: f.texto.clone(),
-            })
-        }
-    }
-    quedan
-}
-
-/// Los capítulos que quedan al recortar. El que ya había empezado pasa a empezar en cero.
-pub fn recortar_capitulos(capitulos: Vec<Capitulo>, r: Recorte) -> Vec<Capitulo> {
-    let desde = r.desde * 1000
-    let hasta = r.hasta * 1000
-    let quedan: Vec<Capitulo> = []
-    for c in capitulos {
-        if c.desde_ms >= hasta { continue }
-        if c.desde_ms <= desde { quedan.clear() }
-        let en = if c.desde_ms <= desde { 0 } else { c.desde_ms - desde }
-        quedan.push(Capitulo { desde_ms: en, titulo: c.titulo.clone() })
-    }
-    quedan
-}
 
 pub fn vtt(frases: Vec<Frase>) -> str {
     let s = "WEBVTT\n"

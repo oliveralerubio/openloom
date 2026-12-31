@@ -10,6 +10,8 @@ User=openloom
 Group=openloom
 Environment=OPENLOOM_PUERTO=18120
 Environment=OPENLOOM_DATOS=/var/lib/openloom
+# Con esto ffmpeg quita el ruido de la voz.
+Environment=OPENLOOM_MODELO=/usr/local/lib/openloom/actual/voz.rnnn
 # OPENLOOM_CLAVE, OPENLOOM_ORIGEN y, si se quiere, OPENLOOM_NOMBRE. Lo escribe una persona una vez; instalar nunca la toca.
 EnvironmentFile=/etc/openloom/servidor.env
 ExecStart=/usr/local/lib/openloom/actual/openloom-servidor
@@ -25,7 +27,8 @@ TimeoutStopSec=20
 # Cede el paso a lo demás del VPS.
 CPUWeight=20
 IOWeight=20
-# 150 MB para el servidor y el resto para ffmpeg: la miniatura de un video 4K pidió 274 MB con 6 hilos.
+# 150 MB para el servidor y el resto para ffmpeg: editar 1080p pide unos 200 MB, y 300 con 20 zonas
+# tapadas a la vez.
 # Si se pasa, cae ffmpeg y no el servidor.
 MemoryMax=400M
 OOMPolicy=continue

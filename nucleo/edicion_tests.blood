@@ -1,0 +1,89 @@
+namespace nucleo
+
+priv fn t(desde_ms: u64, hasta_ms: u64) -> Tramo { Tramo { desde_ms, hasta_ms } }
+
+priv fn f(desde_ms: u64, hasta_ms: u64, texto: str) -> Frase { Frase { desde_ms, hasta_ms, texto: texto.clone() } }
+
+priv fn p(desde_ms: u64, hasta_ms: u64, texto: str) -> Palabra { Palabra { desde_ms, hasta_ms, texto: texto.clone(), muletilla: false } }
+
+priv fn zona(x: u64, y: u64, ancho: u64, alto: u64) -> Tapado { Tapado { x, y, ancho, alto, desde_ms: 0, hasta_ms: 500 } }
+
+priv fn texto(frases: Vec<Frase>) -> Texto { Texto { frases: frases.clone(), capitulos: [], resumen: "resumen", titulo_sugerido: "título" } }
+
+priv fn cabe(e: Edicion) -> bool { (try normalizar(e, 10_000)).is_ok() }
+
+test "una edición queda en orden, junta y dentro del video" {
+    let e = normalizar(Edicion { quitar: [t(5000, 6000), t(20, 1000), t(5500, 7000), t(7000, 7100), t(3000, 3000), t(9000, 9960), t(12_000, 13_000)] }, 10_000)?
+    assert e.quitar == [t(0, 1000), t(5000, 7100), t(9000, FIN_MS)]
+    let z = normalizar(Edicion { tapar: [Tapado { hasta_ms: 11_000, ..zona(0, 0, 1000, 1000) }] }, 10_000)?
+    assert z.tapar[0].hasta_ms == FIN_MS
+}
+
+test "lo que no cabe se rechaza" {
+    assert cabe(Edicion { quitar: [t(0, 9000)] }) && !cabe(Edicion { quitar: [t(0, 9001)] })
+    assert !cabe(Edicion { quitar: [t(0, 4600), t(4700, std.u64.MAX - 100)] })
+    assert !cabe(Edicion { quitar: [t(6, 5)] })
+    assert cabe(Edicion { quitar: [t(i * 10, i * 10 + 1) for i in 10..510] }) && !cabe(Edicion { quitar: [t(i, i + 1) for i in 0..501] })
+    assert cabe(Edicion { tapar: [zona(0, 0, 1000, 1000) for _ in 0..20] }) && !cabe(Edicion { tapar: [zona(0, 0, 1, 1) for _ in 0..21] })
+    for mala in [zona(0, 0, 0, 5), zona(0, 0, 5, 0), zona(900, 0, 101, 5), zona(0, 1000, 5, 1), zona(1, 1, std.u64.MAX, 5), Tapado { hasta_ms: 0, ..zona(0, 0, 5, 5) }] {
+        assert !cabe(Edicion { tapar: [mala] })
+    }
+}
+
+test "cada momento va a su sitio" {
+    let c = Cortes.de([t(1000, 2000), t(5000, 5500)])
+    assert [c.llevar(ms) for ms in [0u64, 1000, 1700, 2000, 5200, 6000]] == [0, 1000, 1000, 1000, 4000, 4500]
+    // El segundo 1 se quitó entero; del 5 queda la mitad.
+    assert c.segundo(1).is_none()
+    assert [c.segundo(s) ?? 99 for s in [0u64, 2, 5, 6]] == [0, 1, 4, 4]
+    assert Cortes.de([t(5000, FIN_MS)]).segundo(9).is_none()
+}
+
+test "solo por las puntas" {
+    assert Edicion.solo_puntas(Edicion { quitar: [t(0, 500), t(900, FIN_MS)] }) == .Some(t(500, 900))
+    assert Edicion.solo_puntas(Edicion { quitar: [t(800, FIN_MS)] }) == .Some(t(0, 800))
+    assert Edicion.solo_puntas(Edicion { quitar: [t(0, 500), t(700, 800)] }).is_none()
+    assert Edicion.solo_puntas(Edicion { quitar: [t(0, 500)], tapar: [zona(0, 0, 5, 5)] }).is_none()
+    assert Edicion.solo_puntas(Edicion {}).is_none()
+}
+
+test "sin palabras, una frase se va si pierde más de medio segundo de voz" {
+    let c = Cortes.de([t(0, 10_000), t(20_000, FIN_MS)])
+    let frases: Vec<Frase> = [
+        f(0, 9000, "fuera"), f(9500, 11_000, "a medias"), f(9499, 12_000, "casi"), f(12_000, 13_000, "dentro")
+        f(19_000, 20_500, "final"), f(19_000, 25_000, "sigue después"), f(9700, 20_400, "se sale por los dos lados")
+    ]
+    let m = mover_texto(texto(frases), c)
+    assert m.frases == [f(0, 1000, "a medias"), f(2000, 3000, "dentro"), f(9000, 10_000, "final")]
+    assert m.resumen.is_empty() && m.titulo_sugerido.is_empty()
+}
+
+test "quitar solo silencios no toca lo dicho ni el resumen" {
+    let antes = Texto { silencios: [t(2000, 4000), t(8000, 9000)], ..texto([f(1000, 6000, "con pausa"), f(9000, 9900, "otra")]) }
+    let m = mover_texto(antes, Cortes.de([t(2100, 3900), t(8000, 9000)]))
+    assert m.frases == [f(1000, 4200, "con pausa"), f(6200, 7100, "otra")]
+    assert m.resumen == "resumen" && m.titulo_sugerido == "título"
+    assert m.silencios == [t(2000, 2200)]
+}
+
+test "con palabras, una frase se queda con las que sobreviven" {
+    let palabras: Vec<Palabra> = [
+        p(0, 400, "Hola,"), Palabra { muletilla: true, ..p(500, 900, "eh") }, p(1000, 1400, "la"), p(1400, 1900, "clave"), p(1900, 2300, "es"), p(2300, 2900, "roja.")
+        p(4000, 4400, "Secreto"), p(4400, 4900, "entero.")
+    ]
+    let antes = Texto { palabras, ..texto([f(0, 2900, "Hola, la clave es roja."), f(4000, 4900, "Secreto entero.")]) }
+    let sin_eh = mover_texto(antes, Cortes.de([t(450, 950)]))
+    assert sin_eh.frases[0] == f(0, 2400, "Hola, la clave es roja.") && sin_eh.resumen == "resumen"
+    assert sin_eh.palabras.len() == 7
+
+    let m = mover_texto(antes, Cortes.de([t(1400, 1900), t(2300, 2500), t(4000, 5000)]))
+    assert m.frases == [f(0, 2200, "Hola, la es roja.")] && m.resumen.is_empty()
+    assert [x.texto.clone() for x in m.palabras] == ["Hola,", "eh", "la", "es", "roja."]
+    assert m.palabras[4] == p(1800, 2200, "roja.")
+}
+
+test "un capítulo se va si se quitó entero" {
+    let caps: Vec<Capitulo> = [Capitulo { desde_ms: c.0, titulo: c.1.clone() } for c in [(0u64, "uno"), (8000, "dos"), (15_000, "tres"), (30_000, "cuatro")]]
+    let m = mover_texto(Texto { capitulos: caps, ..texto([]) }, Cortes.de([t(0, 10_000), t(20_000, FIN_MS)]))
+    assert ["${c.titulo}@${c.desde_ms}" for c in m.capitulos] == ["dos@0", "tres@5000"]
+}

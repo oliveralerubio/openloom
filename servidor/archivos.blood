@@ -1,6 +1,7 @@
 /// Los archivos de `OPENLOOM_DATOS/videos`. De cada video puede haber:
-/// `.subida` lo que va llegando; `.crudo` lo que espera a `ffmpeg`; `.recorte` por dónde cortarlo;
-/// `.mp4` y `.jpg` lo que se enseña. `.nuevo` y `.mini` son de un `ffmpeg` sin terminar.
+/// `.subida` lo que va llegando; `.crudo` lo que espera a `ffmpeg` y `.edicion` lo que hay que hacerle;
+/// `.mp4`, `.jpg` y `.{ms}.cuadro` lo que se enseña. `.nuevo`, `.mini` y `.captura` son de un `ffmpeg` sin
+/// terminar.
 namespace servidor
 
 pub service Disco {
@@ -52,8 +53,23 @@ priv fn quitar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(ruta)? { std.sys.Fs.remove(ruta)? }
 }
 
+/// `abc.crudo` son `abc` y `crudo`; de `abc.12.nuevo`, `abc` y `nuevo`.
+priv fn partir(nombre: str) -> (str, str) {
+    let partes = nombre.split(".")
+    (partes[0].clone(), partes[partes.len() - 1].clone())
+}
+
+/// Los nombres de todo lo que hay de un video.
+priv fn archivos_de(c: Config, id: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [f.name.clone() for f in std.sys.Fs.list(carpeta(c))? if partir(f.name).0 == id]
+}
+
+priv fn quitar_todos(c: Config, nombres: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for n in nombres { quitar(std.path.join(carpeta(c), n))? }
+}
+
 /// La fila primero: un archivo sin fila lo recoge la limpieza, una fila sin archivo no la arregla nadie.
 priv fn borrar_video(c: Config, id: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     base.borrar(id)?
-    for clase in ["subida", "crudo", "recorte", "mp4", "jpg"] { quitar(ruta(c, id, clase))? }
+    quitar_todos(c, archivos_de(c, id)?)?
 }

@@ -11,6 +11,8 @@ pub struct Config {
     pub correo: bool = false
     /// Quien invita, para los mensajes. Puede faltar.
     pub nombre: str = ""
+    /// El archivo con el que `ffmpeg` quita el ruido. Puede faltar.
+    pub modelo: str = ""
 }
 
 /// El texto nunca lleva la clave.
@@ -28,7 +30,7 @@ pub fn Config.leer() -> Config needs { std.sys.Env } fails { MalaConfig } {
     if puerto == 0 || puerto > 65535 { fail MalaConfig { causa: "OPENLOOM_PUERTO debe ser un puerto" } }
     let correo = (std.sys.Env.var("OPENLOOM_CORREO") ?? "") == "1"
     let nombre = nucleo.una_linea(std.sys.Env.var("OPENLOOM_NOMBRE") ?? "")
-    Config { clave, datos, origen, puerto: puerto.to_u16(), correo, nombre }
+    Config { clave, datos, origen, puerto: puerto.to_u16(), correo, nombre, modelo: std.sys.Env.var("OPENLOOM_MODELO") ?? "" }
 }
 
 priv fn es_web(enlace: str) -> bool {
