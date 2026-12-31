@@ -85,7 +85,7 @@ priv fn salida_whisper(trozos: Vec<str>) -> Vec<u8> {
 
 test "los trozos de whisper se juntan en palabras con su final" {
     let oidas = leer_whisper(salida_whisper([
-        trozo("[_BEG_]", -1), trozo(" ¿", 10), trozo("Inform", 40), trozo("e", 60), trozo("?", 95), trozo("[_TT_90]", -1), trozo(" 2", 120), trozo(" +", 140), trozo(" 2", 160), trozo(".", 200),
+        trozo("[_BEG_]", -1), trozo(" ¿", 10), trozo("Inform", 40), trozo("e", 60), trozo("?", 95), trozo("[_TT_90]", -1), trozo("<|endoftext|>", 110), trozo(" 2", 120), trozo(" +", 140), trozo(" 2", 160), trozo(".", 200),
     ]))?
     let esperadas: Vec<Oida> = [Oida { texto: "¿Informe?", fin: 600 }, Oida { texto: "2 +", fin: 1_200 }, Oida { texto: "2.", fin: 1_600 }]
     assert oidas == esperadas

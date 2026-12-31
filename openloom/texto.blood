@@ -164,8 +164,8 @@ priv fn leer_whisper(bytes: Vec<u8>) -> Vec<Oida> fails { std.json.Bad } {
     let palabras: Vec<Oida> = []
     for s in std.json.decode<SalidaWhisper>(sueltos)?.transcription {
         for t in s.tokens {
-            // Marcas suyas, como [_BEG_].
-            if t.text.starts_with("[_") { continue }
+            // Marcas suyas, como [_BEG_] o <|endoftext|>.
+            if t.text.starts_with("[_") || t.text.starts_with("<|") { continue }
             let texto = recomponer(t.text)
             let ultima = palabras.len()
             // Un signo suelto («2 + 2») se queda con la palabra de antes.

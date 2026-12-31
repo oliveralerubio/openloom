@@ -54,9 +54,20 @@ export function prepararEditor({ video, cinta, ir, alMoverse }, ruta) {
       if (!quitadas.has(i)) continue;
       const a = i;
       while (quitadas.has(i + 1)) i += 1;
-      tramos.push(tramoDe(a, i));
+      tramos.push(...partes(a, i).map(([de, al]) => tramoDe(de, al)));
     }
     return tramos;
+  }
+
+  // Entre dos pausas seguidas puede sonar algo que no son palabras: solo se va si se quitó lo dicho a
+  // ambos lados.
+  function partes(a, b) {
+    const solas = (de, al) => Array.from({ length: Math.max(0, al - de + 1) }, (_, k) => [de + k, de + k]);
+    const dichas = solas(a, b).map(([i]) => i).filter((i) => fichas[i].tipo !== "silencio");
+    if (dichas.length === 0) return solas(a, b);
+    const de = Math.max(a, dichas[0] - 1);
+    const al = Math.min(b, dichas.at(-1) + 1);
+    return [...solas(a, de - 1), [de, al], ...solas(al + 1, b)];
   }
 
   function tramoDe(a, b) {

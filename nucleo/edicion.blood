@@ -138,6 +138,7 @@ priv fn sobrevive(p: Palabra, c: Cortes) -> bool {
 priv fn lo_que_queda(f: Frase, t: Texto, c: Cortes) -> Option<str> {
     let perdido = c.quitado(f.desde_ms, std.num.max(f.hasta_ms, f.desde_ms + 1))
     if perdido == 0 { return .Some(f.texto.clone()) }
+    if perdido == std.num.max(f.hasta_ms, f.desde_ms + 1) - f.desde_ms { return .None }
     let quedan: Vec<str> = []
     let dichas: u64 = 0
     for p in t.palabras {

@@ -87,3 +87,9 @@ test "un capítulo se va si se quitó entero" {
     let m = mover_texto(Texto { capitulos: caps, ..texto([]) }, Cortes.de([t(0, 10_000), t(20_000, FIN_MS)]))
     assert ["${c.titulo}@${c.desde_ms}" for c in m.capitulos] == ["dos@0", "tres@5000"]
 }
+
+test "una frase corta que se quita entera se va, y con ella el resumen" {
+    let t = Texto { frases: [Frase { desde_ms: 1000, hasta_ms: 1400, texto: "No" }, Frase { desde_ms: 2000, hasta_ms: 4000, texto: "Sigue aquí" }], capitulos: [], resumen: "Dice que no", titulo_sugerido: "" }
+    let m = mover_texto(t, Cortes.de([Tramo { desde_ms: 1000, hasta_ms: 1400 }]))
+    assert m.frases == [Frase { desde_ms: 1600, hasta_ms: 3600, texto: "Sigue aquí" }] && m.resumen.is_empty()
+}
