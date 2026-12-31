@@ -1,0 +1,52 @@
+/// Una grabación en una carpeta de este equipo, en texto y capturas, para dársela a un agente.
+namespace openloom
+
+/// El id que haya en un id suelto o en cualquier enlace a un video.
+priv fn id_en(s: str) -> Option<str> {
+    for parte in s.split("/") {
+        let id = parte.split("?")[0].split("#")[0].clone()
+        if nucleo.es_id(id) { return .Some(id) }
+    }
+    .None
+}
+
+/// Con las capturas al lado en vez de en el servidor, y en qué milisegundos son. El servidor pone cada
+/// captura sola en su línea, y nada de lo dicho puede empezar una.
+priv fn con_capturas_aqui(relato: str, id: str) -> (str, Vec<u64>) {
+    let lineas: Vec<str> = []
+    let cuadros: Vec<u64> = []
+    for linea in relato.split("\n") {
+        let partes = linea.split("/$id/cuadro/")
+        let ms = if linea.starts_with("![") && partes.len() == 2 { (try std.num.parse_u64(partes[1].replace(")", ""))).ok() } else { Option<u64>.None }
+        if ms is .Some(n) {
+            cuadros.push(n)
+            lineas.push("${linea.split("](")[0]}]($n.jpg)")
+        } else {
+            lineas.push(linea.clone())
+        }
+    }
+    (std.text.join(lineas, "\n"), cuadros)
+}
+
+priv fn para_el_agente(ruta: str) -> str {
+    "Lee $ruta: es una grabación de mi pantalla con lo que dije y capturas de cada momento. Haz lo que pido ahí."
+}
+
+/// Baja la grabación y devuelve la ruta del texto. Repetirla la trae otra vez, y si falla a medias
+/// queda la que había.
+priv fn traer(cache: str, id: str, mut cuenta: Cuenta) -> str needs { std.sys.Fs, std.sys.Process, Http } fails { Falla, std.sys.IoError } {
+    let (relato, cuadros) = con_capturas_aqui(pedir_bien(mut cuenta, "GET", "/$id/agente")?.cuerpo, id)
+    let raiz = std.path.join(cache, "openloom/agente")
+    privada(raiz)?
+    let dir = std.path.join(raiz, id)
+    let nueva = "$dir.nueva"
+    if std.sys.Fs.exists(nueva)? { std.sys.Fs.remove_tree(nueva)? }
+    std.sys.Fs.create_dir_mode(nueva, 448)?
+    std.sys.write_text(std.path.join(nueva, "grabacion.md"), relato)?
+    if !cuadros.is_empty() {
+        cuenta.bajar("/$id/cuadro/", [("$n", std.path.join(nueva, "$n.jpg")) for n in cuadros], 300) catch { SinRed { causa } => fail Falla { causa: "no se pudieron bajar las capturas: $causa" } }
+    }
+    if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+    std.sys.Fs.rename(nueva, dir)?
+    std.path.join(dir, "grabacion.md")
+}

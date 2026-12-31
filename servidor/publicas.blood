@@ -23,7 +23,9 @@ priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs
         let invitados = puerta is .Invitados
         if ruta is .Insertar { return pagina_html(200, paginas.pagina_privado(v.id)) }
         if ruta is .Pagina { return pagina_html(200, if invitados { paginas.pagina_invitados(v.id) } else { paginas.pagina_clave(v.id) }) }
-        fail Negado { estado: 401, texto: if invitados { "Este video es solo para invitados." } else { "Este video tiene clave." } }
+        let causa = if invitados { "Este video es solo para invitados." } else { "Este video tiene clave." }
+        if ruta is .Agente { return http.Response.text(401, "$causa Pide a quien te dio el enlace que lo baje con «openloom agente».\n") }
+        fail Negado { estado: 401, texto: causa }
     }
     if quien != ALGUIEN && ruta is .Pagina | .Insertar && req.method() is .Get { let _ = base.ver_invitado(v.id, quien, 0, ahora())? }
     match ruta {
@@ -38,9 +40,11 @@ priv fn atender(c: Config, ruta: Ruta, req: http.Request) -> http.Response needs
         .Video => ver(c, v, req)?
         .Miniatura => miniatura(c, v.id)?
         .Subtitulos => http.Response.text(200, nucleo.vtt(base.frases(v.id)?)).with_content_type("text/vtt; charset=utf-8")
+        .Agente => para_agente(c, v)?
+        .Cuadro => cuadro(c, v.id, req.param(1) ?? "")?
         .Comentar => comentar(v, cuerpo<nucleo.ComentarioNuevo>(req)?)?
         .Reaccionar => reaccionar(v, cuerpo<nucleo.ReaccionNueva>(req)?)?
-        _ => visitar(v, quien, cuerpo<nucleo.VisitaNueva>(req)?)?
+        _ => visitar(v, quien, cuerpo<nucleo.VisitaNueva>(req)?, no_cuenta(req))?
     }
 }
 
@@ -133,8 +137,9 @@ priv fn reaccionar(v: nucleo.Video, r: nucleo.ReaccionNueva) -> http.Response ne
     hecho()
 }
 
-priv fn visitar(v: nucleo.Video, quien: i64, n: nucleo.VisitaNueva) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+priv fn visitar(v: nucleo.Video, quien: i64, n: nucleo.VisitaNueva, propia: bool) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
     if n.sesion.is_empty() || n.sesion.len() > 64 { fail invalido("Falta la sesión.") }
+    if propia { return hecho() }
     if quien != ALGUIEN { let _ = base.ver_invitado(v.id, quien, dentro(v, n.segundo), ahora())? }
     if v.visitas >= APUNTES_MAX { return hecho() }
     base.visitar(v.id, nucleo.VisitaNueva { sesion: n.sesion.clone(), segundo: dentro(v, n.segundo) }, ahora())?

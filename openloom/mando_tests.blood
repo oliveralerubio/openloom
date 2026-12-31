@@ -25,9 +25,10 @@ test "configuración" {
     let c = leer_config("# hola\nservidor = \"https://t.example/\"\naudio = \"ambos\" # los dos\n\nespacio=\"uno\"\n")?
     assert c == Config { servidor: "https://t.example", audio: .Ambos, espacio: "uno" }
     assert !leer_config("servidor = \"https://t.example\"\nlimpiar_voz = \"no\"")?.limpiar_voz
-    for m in ["", "servidor = \"http://t.example\"", "servidor = https://t.example", "servidor = \"https://t.example\"\naudio = \"alto\"", "servidor = \"https://t.example\"\notra = \"x\"", "servidor = \"https://t.example\" x", "servidor = \"https://t.example\"\nlimpiar_voz = \"quizá\""] {
+    for m in ["", "servidor = \"http://t.example\"", "servidor = https://t.example", "servidor = \"https://t.example\"\naudio = \"alto\"", "servidor = \"https://t.example\"\notra = \"x\"", "servidor = \"https://t.example\" x", "servidor = \"https://t.example\"\nlimpiar_voz = \"quizá\"", "servidor = \"https://t.example\"\navisos = \"quizá\""] {
         assert (try leer_config(m)).is_err()
     }
+    assert c.avisos && !leer_config("servidor = \"https://t.example\"\navisos = \"no\"")?.avisos
 }
 
 test "http solo hacia este equipo" {

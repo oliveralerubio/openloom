@@ -108,7 +108,7 @@ priv fn poner_texto(dir: str, f: Ficha, s: Subida, cfg: Config, mut cuenta: Cuen
         // Los modelos ocupan la tarjeta gráfica: de uno en uno.
         let turno = std.sys.Fs.lock_path(std.path.join(std.path.parent(dir) ?? dir, "modelos"))?
         defer std.sys.Fs.Lock.release(move turno)
-        match (try hacer_texto(f.archivo, dir, cfg.modelo)) {
+        match (try hacer_texto(f.archivo, dir, cfg.modelo, f.quitar)) {
             .Ok(.Some(t)) => std.sys.Fs.write_atomic(ruta, std.json.encode(t))?
             .Ok(.None) => return .None
             .Err(e) => return .Some(e.causa.clone())

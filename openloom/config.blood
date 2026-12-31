@@ -28,6 +28,16 @@ pub struct Config {
     modelo: str = "qwen3.5:9b"
     /// Quitar el ruido de fondo cuando solo se graba el micrófono.
     limpiar_voz: bool = true
+    /// Avisar cuando alguien ve o comenta un video.
+    avisos: bool = true
+}
+
+priv fn si_o_no(nombre: str, valor: str) -> bool fails { Falla } {
+    match valor {
+        "si" | "sí" => true
+        "no" => false
+        _ => fail Falla { causa: "openloom.toml: $nombre debe ser si o no" }
+    }
 }
 
 /// Solo líneas `nombre = "valor"`, en blanco o con `#`: es todo lo que necesita.
@@ -61,11 +71,8 @@ priv fn leer_config(texto: str) -> Config fails { Falla } {
             "clave" => c.clave = valor
             "agente" => c.agente = valor
             "modelo" => c.modelo = valor
-            "limpiar_voz" => c.limpiar_voz = match valor {
-                "si" | "sí" => true
-                "no" => false
-                _ => fail Falla { causa: "openloom.toml: limpiar_voz debe ser si o no" }
-            }
+            "limpiar_voz" => c.limpiar_voz = si_o_no(nombre, valor)?
+            "avisos" => c.avisos = si_o_no(nombre, valor)?
             _ => fail Falla { causa: "openloom.toml: no conozco «$nombre»" }
         }
     }
@@ -113,4 +120,10 @@ pub fn Cuenta.pedir(mut c: Cuenta, metodo: str, ruta: str, cabeceras: Vec<str>, 
         metodo: metodo.clone(), url: "${c.servidor}$ruta", clave: c.clave.clone(),
         cabeceras: cabeceras.clone(), cuerpo: cuerpo.clone(), limite_s: limite_s,
     })?
+}
+
+/// Varios archivos de una vez, con una sola conexión. De cada uno, lo que sigue a `ruta` y dónde guardarlo.
+pub fn Cuenta.bajar(mut c: Cuenta, ruta: str, archivos: Vec<(str, str)>, limite_s: u64) needs { std.sys.Process, Http } fails { SinRed } {
+    c.abrir()?
+    let _ = Http.enviar(Peticion { metodo: "GET", url: "${c.servidor}$ruta", clave: c.clave.clone(), archivos: archivos.clone(), limite_s: limite_s })?
 }

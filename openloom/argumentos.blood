@@ -28,6 +28,8 @@ pub enum Orden {
     Copiar { id: str }
     Borrar { id: str }
     Subir { archivo: str, espacio: str }
+    /// Vacío: la última.
+    Agente { id: str }
     Sincronizar
     Estado { json: bool }
 }
@@ -53,7 +55,7 @@ priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
         let a = args[i].clone()
         i += 1
         if !a.starts_with("--") {
-            if !suelto.is_empty() || !"abrir copiar borrar subir".split(" ").contains(orden) { fail mal("a $orden le sobra «$a»") }
+            if !suelto.is_empty() || !"abrir copiar borrar subir agente".split(" ").contains(orden) { fail mal("a $orden le sobra «$a»") }
             suelto = a
             continue
         }
@@ -83,6 +85,10 @@ priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
     }
     if o.sitio is .SoloCamara && !o.con_camara { fail mal("--camara y --sin-camara no van juntas") }
     if "abrir copiar borrar".split(" ").contains(orden) && !suelto.is_empty() && !nucleo.es_id(suelto) { fail mal("«$suelto» no es un id") }
+    if orden == "agente" && !suelto.is_empty() {
+        let .Some(id) = id_en(suelto) else { fail mal("«$suelto» no es un id ni un enlace") }
+        suelto = id
+    }
     match orden {
         "ayuda" | "--help" | "-h" => .Ayuda
         "grabar" => .Grabar { o: o }
@@ -95,6 +101,7 @@ priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
         "lista" => .Lista { espacio: o.espacio }
         "abrir" => .Abrir { id: suelto }
         "copiar" => .Copiar { id: suelto }
+        "agente" => .Agente { id: suelto }
         "borrar" => {
             if suelto.is_empty() { fail mal("di qué id quieres borrar") }
             .Borrar { id: suelto }

@@ -279,7 +279,9 @@ priv fn acabar(c: Config, e: Encargo, hecho: Option<Hecho>) needs { sql.Db, std.
     std.sys.Fs.rename(e.mini, ruta(c, id, "jpg"))?
     quitar_todos(c, archivos_de(c, id)?.filter { f => f.ends_with(".cuadro") })?
     for ms in h.cuadros { std.sys.Fs.rename("${e.capturas}.$ms.captura", ruta(c, id, "$ms.cuadro"))? }
-    base.terminar(id, h.medidas, h.cuadros, e.trabajo.quitar)?
+    // Lo rehecho al grabar no se apunta: el texto que mande el PC ya viene sin ello.
+    let quitado: Vec<nucleo.Tramo> = if e.trabajo.primera { [] } else { e.trabajo.quitar.clone() }
+    base.terminar(id, h.medidas, h.cuadros, quitado)?
     quitar(e.crudo)?
     quitar(ruta(c, id, "edicion"))?
 }

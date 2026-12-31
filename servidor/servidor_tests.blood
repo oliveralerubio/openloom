@@ -96,7 +96,7 @@ priv fn cookie_de(id: str, clave: str) -> str needs { http.App } {
     "Cookie: ${dada.split(";")[0]}"
 }
 
-priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{archivo}", "openloom.css") }
+priv fn concreta(patron: str, id: str) -> str { patron.replace("{id}", id).replace("{n}", "1").replace("{ms}", "0").replace("{archivo}", "openloom.css") }
 
 priv fn pasa(r: http.Response) -> bool { r.status != 401 && r.status != 403 }
 
@@ -144,7 +144,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
         for f in tabla() {
             if es_de_duena(f.1.ruta) || !f.0.contains("{id}") || f.1.ruta is .DarClave { continue }
             let ruta = concreta(f.0, id)
-            for mala in ["", ajena.clone(), "Cookie: openloom=", DUENA, CADDY] {
+            for mala in ["", ajena.clone(), "Cookie: openloom=", CADDY] {
                 let r = http.call(f.1.metodo, ruta, mala)
                 if f.1.ruta is .Pagina | .Insertar {
                     let aviso = if f.1.ruta is .Insertar { "Este video es privado" } else { "Este video tiene clave" }
@@ -154,6 +154,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
                 }
             }
             assert pasa(http.call(f.1.metodo, ruta, buena))
+            assert pasa(http.call(f.1.metodo, ruta, DUENA))
         }
         assert dicho(http.call(.Get, "/$id", buena)).contains("Reunión")
 
@@ -170,7 +171,7 @@ test "un video con clave no enseña nada sin la cookie de ese video y de esa cla
 test "la biblioteca da el pase de los videos con clave" {
     provide { Prueba, App.OpenLoom(config()) } {
         let id = video_listo()?
-        assert pc(.Get, "/biblioteca").header("set-cookie").is_none()
+        assert !(pc(.Get, "/biblioteca").header("set-cookie") ?? "").starts_with("openloom=")
         let _ = poner_una_clave(id)?
         for ruta in ["/biblioteca", "/biblioteca/$id"] {
             let pase = (pc(.Get, ruta).header("set-cookie") ?? "").split(";")[0]
@@ -320,7 +321,7 @@ test "tapar no mueve ni borra lo dicho" {
     }
 }
 
-test "lo que se rehízo se quita al preparar, también del texto y tras un reinicio" {
+test "lo que se rehízo se quita al preparar, tras un reinicio, y el texto del PC ya viene sin ello" {
     provide { Prueba, App.OpenLoom(config()) } {
         std.sys.Fs.make_dir_all("/datos/videos")?
         let id = video_nuevo()?
@@ -335,7 +336,7 @@ test "lo que se rehízo se quita al preparar, también del texto y tras un reini
         preparar()?
         for _ in 0..2 {
             assert dicho(http.call(.Get, "/$id/video", "Range: bytes=0-")) == "video hecho de abc sin ruido"
-            assert dicho(http.call(.Get, "/$id/subtitulos.vtt")) == "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nprimera\n\n00:00:04.000 --> 00:00:05.000\nsegunda\n"
+            assert dicho(http.call(.Get, "/$id/subtitulos.vtt")) == nucleo.vtt(std.json.decode<nucleo.Texto>(TEXTO)?.frases)
             assert pc(.Put, "/api/videos/$id/texto", TEXTO).status == 204
         }
     }

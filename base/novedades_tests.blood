@@ -1,0 +1,39 @@
+namespace base
+
+priv fn entra(id: str, sesion: str, hora: i64) needs { sql.Db } fails { sql.Error } {
+    visitar(id, nucleo.VisitaNueva { sesion: sesion.clone(), segundo: 1 }, hora)?
+}
+
+/// Lo que se contaría: «a2:hola» son dos visitas y un comentario en el video `a`.
+priv fn contado(desde: i64, ahora: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let n = novedades(desde, ahora)?
+    assert n.hasta == ahora
+    std.text.join(["${v.id[0..1]}${v.visitas}:${std.text.join([c.texto.clone() for c in v.comentarios], ",")}" for v in n.videos], " ")
+}
+
+test "cada visita y cada comentario sale una sola vez, también en el borde de un segundo" {
+    provide { Prueba } {
+        nuevo(A, "Uno", "personal", HOY)?
+        nuevo(B, "Dos", "personal", HOY + 1)?
+        entra(A, "s1", HOY + 10)?
+        assert contado(HOY, HOY + 10)? == ""
+        // El mismo segundo en que se miró trae más cosas después.
+        entra(A, "s2", HOY + 10)?
+        let _ = comentar(B, comentario("hola", 1), HOY + 10)?
+        assert contado(HOY + 10, HOY + 11)? == "b0:hola a2:"
+        assert contado(HOY + 11, HOY + 300)? == ""
+        // Quien vuelve en la misma pestaña no es otra visita.
+        entra(A, "s1", HOY + 20)?
+        assert contado(HOY + 11, HOY + 300)? == ""
+    }
+}
+
+test "un video caducado no da novedades" {
+    provide { Prueba } {
+        nuevo(A, "Uno", "personal", HOY)?
+        let fin = HOY + nucleo.CADUCA_S
+        entra(A, "s1", fin - 5)?
+        assert contado(fin - 10, fin - 1)? == "a1:"
+        assert contado(fin - 10, fin)? == ""
+    }
+}

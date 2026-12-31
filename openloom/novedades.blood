@@ -1,0 +1,78 @@
+/// Avisa en el escritorio de quién vio o comentó un video (spec 06, «Avisos»).
+namespace openloom
+
+priv const AVISOS_MAX: u64 = 5
+
+priv struct Aviso { titulo: str, texto: str, enlace: str }
+
+/// En una línea y con `max` letras como mucho.
+priv fn breve(s: str, max: u64) -> str {
+    let salida = ""
+    let n: u64 = 0
+    for c in nucleo.una_linea(s).chars() {
+        if n == max { return "${salida.trim()}…" }
+        std.text.push_char(mut salida, c)
+        n += 1
+    }
+    salida
+}
+
+priv fn autor(c: nucleo.Novedad.Comentario) -> str { if c.autor.trim().is_empty() { "Alguien" } else { breve(c.autor, 30) } }
+
+priv fn vistas(n: u64) -> str { if n == 1 { "1 persona vio" } else { "$n personas vieron" } }
+
+/// Uno por video, y si son muchos, uno al final por los demás.
+priv fn avisos_de(videos: Vec<nucleo.Novedad>, servidor: str) -> Vec<Aviso> {
+    let avisos: Vec<Aviso> = []
+    for v in videos {
+        if avisos.len() == AVISOS_MAX {
+            let quedan = videos.len() - AVISOS_MAX
+            avisos.push(Aviso { titulo: if quedan == 1 { "Y otro video con novedades" } else { "Y otros $quedan videos con novedades" }, texto: "", enlace: "$servidor/biblioteca" })
+            break
+        }
+        let video = "«${if v.titulo.trim().is_empty() { "Video sin título" } else { breve(v.titulo, 60) }}»"
+        let lineas: Vec<str> = []
+        let titulo = match v.comentarios.len() {
+            0 => "${vistas(v.visitas)} $video"
+            1 => {
+                lineas.push(breve(v.comentarios[0].texto, 200))
+                "${autor(v.comentarios[0])} comentó $video"
+            }
+            n => {
+                for c in v.comentarios[0..std.num.min(n, 3)] { lineas.push("${autor(c)}: ${breve(c.texto, 60)}") }
+                "$n comentarios en $video"
+            }
+        }
+        if !v.comentarios.is_empty() && v.visitas > 0 { lineas.push("${vistas(v.visitas)} el video.") }
+        avisos.push(Aviso { titulo: titulo, texto: std.text.join(lineas, "\n"), enlace: "$servidor/biblioteca/${v.id}" })
+    }
+    avisos
+}
+
+/// Pregunta qué hay nuevo desde la última vez y lo enseña. Sin red no se mueve de donde iba.
+priv fn avisar_novedades(r: Rutas, cfg: Config, mut cuenta: Cuenta) needs { std.sys.Fs, std.sys.Process, Http } fails { Falla, std.sys.IoError } {
+    if !cfg.avisos || grabando(r)? { return }
+    let marca = std.path.join(r.estado, "novedades")
+    let antes: Option<i64> = if std.sys.Fs.exists(marca)? { (try std.num.parse_i64((std.sys.Fs.read_text(marca) ?? "").trim())).ok() } else { .None }
+    let pregunta = match antes { .Some(n) => "?desde=$n", .None => "" }
+    let respuesta = pedir_bien(mut cuenta, "GET", "/api/novedades$pregunta")?
+    let hay = std.json.decode<nucleo.Novedades>(respuesta.cuerpo) catch { std.json.Bad { .. } => fail Falla { causa: "no se entienden las novedades del servidor" } }
+    // Se apunta antes de avisar: si no se pudiera, saldría lo mismo cada 5 minutos.
+    std.sys.Fs.write_atomic(marca, "${hay.hasta}")?
+    let avisos = avisos_de(hay.videos, cfg.servidor)
+    for i in 0..avisos.len() {
+        let a = avisos[i]
+        if avisar_ajeno(a.titulo, a.texto, a.enlace) || i > 0 { continue }
+        // Aún no hay escritorio, como al encender: queda para la próxima.
+        if antes is .Some(n) { std.sys.Fs.write_atomic(marca, "$n")? }
+        fail Falla { causa: "el escritorio no recibe avisos" }
+    }
+}
+
+/// Mientras se graba los avisos están callados y nadie los vería.
+priv fn grabando(r: Rutas) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let candado = std.sys.Fs.try_lock_path(std.path.join(r.estado, "grabando"))?
+    let .Some(l) = move candado else { return true }
+    std.sys.Fs.Lock.release(move l)
+    false
+}

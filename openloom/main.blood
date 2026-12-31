@@ -12,8 +12,9 @@ const AYUDA: str = """
     openloom rehacer [--cancelar]  vuelve 5 s atrás para grabar encima; pausa sigue
     openloom lista [--espacio E]
     openloom abrir [ID] | copiar [ID] | borrar ID     sin ID, la última
+    openloom agente [ID|ENLACE]   baja una grabación en texto y capturas para un agente
     openloom subir ARCHIVO.mp4 [--espacio E]
-    openloom sincronizar          termina lo que quedó a medias
+    openloom sincronizar          termina lo que quedó a medias y avisa de lo nuevo
     openloom estado [--json]
 
     Se configura en ~/.config/openloom/openloom.toml.
@@ -78,9 +79,9 @@ priv fn pedir_bien(mut cuenta: Cuenta, metodo: str, ruta: str) -> Respuesta need
     r
 }
 
-/// El enlace de un video, o el del último.
-priv fn enlace_de(cfg: Config, mut cuenta: Cuenta, id: str) -> str needs { std.sys.Process, Http } fails { Falla } {
-    if !id.is_empty() { return "${cfg.servidor}/$id" }
+/// El mismo id, o el del último video si viene vacío.
+priv fn id_o_ultimo(mut cuenta: Cuenta, id: str) -> str needs { std.sys.Process, Http } fails { Falla } {
+    if !id.is_empty() { return id.clone() }
     let ultimo = ""
     let creado = std.i64.MIN
     for v in lista(mut cuenta, "")? {
@@ -90,7 +91,11 @@ priv fn enlace_de(cfg: Config, mut cuenta: Cuenta, id: str) -> str needs { std.s
         }
     }
     if ultimo.is_empty() { fail Falla { causa: "aún no hay ninguna grabación" } }
-    "${cfg.servidor}/$ultimo"
+    ultimo
+}
+
+priv fn enlace_de(cfg: Config, mut cuenta: Cuenta, id: str) -> str needs { std.sys.Process, Http } fails { Falla } {
+    "${cfg.servidor}/${id_o_ultimo(mut cuenta, id)?}"
 }
 
 priv fn mostrar(videos: Vec<nucleo.Video>) needs { std.sys.Stdio, std.sys.Clock } {
@@ -160,12 +165,26 @@ priv fn ejecutar(orden: Orden) -> u8 needs { std.sys.Host, std.tasks.Tasks, Http
             decir(enlace)
             if !copiar(enlace) { fail Falla { causa: "no se pudo copiar" } }
         }
+        .Agente(id) => {
+            let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.cache"
+            let ruta = traer(cache, id_o_ultimo(mut cuenta, id)?, mut cuenta)?
+            decir(ruta)
+            if !copiar(para_el_agente(ruta)) { fail Falla { causa: "no se pudo copiar el texto para el agente" } }
+        }
         .Borrar(id) => {
             let _ = pedir_bien(mut cuenta, "DELETE", "/api/videos/$id")?
             decir("Borrado del servidor. El original sigue en ${r.videos}.")
         }
         .Subir { archivo, espacio } => return subir_archivo(r, cfg, mut cuenta, archivo, espacio)?
-        .Sincronizar => return sincronizar(r, cfg)?
+        .Sincronizar => {
+            let codigo = sincronizar(r, cfg)?
+            // Un aviso que no sale no cambia cómo acabó lo demás.
+            try { avisar_novedades(r, cfg, mut cuenta)? } catch {
+                Falla { causa } => std.sys.Stdio.eprintln("avisos: $causa")
+                std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("avisos: $path: ${std.sys.IoKind.message(kind)}")
+            }
+            return codigo
+        }
         _ => {}
     }
     0

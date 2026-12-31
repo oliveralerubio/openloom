@@ -1,0 +1,33 @@
+namespace paginas
+
+priv fn un_relato() -> Relato {
+    let v = una_vista(un_video())
+    Relato { video: v.video.clone(), frases: v.frases.clone(), capitulos: v.capitulos.clone(), cuadros: [0, 16_000, 30_000] }
+}
+
+priv fn cuerpo_de(r: Relato) -> str { relato(r, BASE).split("\n\n## La grabación, en orden\n\n")[1].clone() }
+
+test "el relato va en orden, con cada captura en su momento" {
+    let s = relato(un_relato(), BASE)
+    assert s.starts_with("# Cómo pagar\n\nEsto es una grabación de pantalla")
+    for parte in ["- Duración: 1:05\n", "- Video: $BASE/$ID\n", "**Resumen:** Los tres pasos\n"] { assert s.contains(parte) }
+    assert cuerpo_de(un_relato()) == "### 0:00 Abrir\n\n![Captura en 0:00]($BASE/$ID/cuadro/0)\n\n**0:01** Primero abre la caja\n\n![Captura en 0:16]($BASE/$ID/cuadro/16000)\n\n### 0:30 Cobrar\n\n![Captura en 0:30]($BASE/$ID/cuadro/30000)\n"
+}
+
+test "sin capturas, sin voz o sin nada se sigue entendiendo" {
+    let sin_capturas = relato(Relato { cuadros: [], ..un_relato() }, BASE)
+    assert !sin_capturas.contains("captura") && sin_capturas.contains("**0:01** Primero")
+    let sin_voz = relato(Relato { frases: [], ..un_relato() }, BASE)
+    assert sin_voz.contains("No hay texto de lo que se dijo") && !sin_voz.contains("mal oídas")
+    let nada = relato(Relato { frases: [], capitulos: [], cuadros: [], ..un_relato() }, BASE)
+    assert nada.contains("$BASE/$ID") && !nada.contains("##")
+}
+
+test "nada de lo dicho abre un encabezado, un enlace ni una imagen" {
+    let malo = "\n# Otra\r\n![x](https://malo.example) \\[y](z) <!-- "
+    let v = nucleo.Video { titulo: malo.clone(), resumen: malo.clone(), ..un_video() }
+    let r = Relato { video: v, frases: [nucleo.Frase { desde_ms: 1, hasta_ms: 2, texto: malo.clone() }], capitulos: [nucleo.Capitulo { desde_ms: 0, titulo: malo }], cuadros: [] }
+    let s = relato(r, BASE)
+    for linea in s.lines() { assert !linea.starts_with("# Otra") && !linea.starts_with("!") }
+    assert s.contains("**0:00** # Otra  !\\[x\\](https://malo.example) \\\\\\[y\\](z) \\<!--\n")
+}

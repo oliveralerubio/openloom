@@ -6,6 +6,7 @@ priv fn atender_duena(c: Config, ruta: Ruta, req: http.Request) -> http.Response
     match ruta {
         .Biblioteca => return biblioteca(c, req)?
         .Lista => return http.Response.json(200, [EnLista { con_clave: !(v.acceso is .Enlace), video: v.clone() } for v in visibles(filtro(req))?])
+        .Novedades => return novedades(req)?
         .Crear => return crear(c, cuerpo<nucleo.Nuevo>(req)?)?
         .BorrarComentario => {
             base.borrar_comentario(std.num.parse_i64(req.param(0) ?? "") ?? -1)?
@@ -70,7 +71,7 @@ priv fn biblioteca(c: Config, req: http.Request) -> http.Response needs { sql.Db
     }, c.origen, ahora())
     let r = pagina_html(200, pagina)
     for v in videos { r = abrir(move r, c, v)? }
-    r
+    sin_contar(move r)
 }
 
 priv fn abrir(move r: http.Response, c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -92,7 +93,7 @@ priv fn ajustes(c: Config, v: nucleo.Video) -> http.Response needs { sql.Db, std
         silencios: base.silencios(v.id)?
         video: v.clone()
     }
-    abrir(pagina_html(200, paginas.pagina_ajustes(ficha, c.origen, ahora())), c, v)?
+    sin_contar(abrir(pagina_html(200, paginas.pagina_ajustes(ficha, c.origen, ahora())), c, v)?)
 }
 
 priv fn sin_sitio() -> Negado { Negado { estado: 507, texto: "No queda sitio en el servidor. Borra algún video." } }

@@ -1,0 +1,46 @@
+/// Una grabación contada en Markdown, para que un agente sepa qué se ve y qué se pide (spec 06).
+namespace paginas
+
+/// No lleva comentarios ni visitas: los escribe cualquiera y un agente podría obedecerlos.
+pub struct Relato {
+    pub video: nucleo.Video,
+    pub frases: Vec<nucleo.Frase>,
+    pub capitulos: Vec<nucleo.Capitulo>,
+    /// En qué milisegundos hay captura.
+    pub cuadros: Vec<u64>,
+}
+
+priv struct Momento { ms: u64, orden: u64, texto: str }
+
+/// `GET /{id}/agente`. Cada texto de fuera va detrás de algo nuestro en su línea, así que solo puede
+/// romper el Markdown con lo que `llano` quita. Cada captura ocupa una línea: `openloom agente` las cambia.
+pub fn relato(r: Relato, base: str) -> str {
+    let v = r.video
+    let enlace = "$base/${v.id}"
+    let s = "# ${llano(titulo_de(v))}\n\n${presentacion(r)}\n\n"
+    s.push("- Fecha: ${fecha(v.creado)}\n- Duración: ${nucleo.reloj(v.duracion_ms)}\n- Video: $enlace\n")
+    let resumen = llano(v.resumen)
+    if !resumen.is_empty() { s.push("\n**Resumen:** $resumen\n") }
+    if r.frases.is_empty() { s.push("\nNo hay texto de lo que se dijo: puede que nadie hable o que aún se esté transcribiendo.\n") }
+    let momentos: Vec<Momento> = []
+    for c in r.capitulos { momentos.push(Momento { ms: c.desde_ms, orden: 0, texto: "### ${nucleo.reloj(c.desde_ms)} ${llano(c.titulo)}" }) }
+    for ms in r.cuadros { momentos.push(Momento { ms: ms, orden: 1, texto: "![Captura en ${nucleo.reloj(ms)}]($enlace/cuadro/$ms)" }) }
+    for f in r.frases { momentos.push(Momento { ms: f.desde_ms, orden: 2, texto: "**${nucleo.reloj(f.desde_ms)}** ${llano(f.texto)}" }) }
+    if momentos.is_empty() { return s }
+    momentos.sort_by { a, b => if a.ms == b.ms { a.orden.cmp(b.orden) } else { a.ms.cmp(b.ms) } }
+    s.push("\n## La grabación, en orden\n")
+    for m in momentos { s.push("\n${m.texto}\n") }
+    s
+}
+
+priv fn presentacion(r: Relato) -> str {
+    let s = "Esto es una grabación de pantalla, pasada a texto para entenderla sin ver el video. Los tiempos son minutos:segundos desde el principio."
+    if !r.frases.is_empty() { s.push(" Cada frase lleva delante la hora en que se dice; la transcribió un programa y puede tener palabras mal oídas.") }
+    if !r.cuadros.is_empty() { s.push(" Cada imagen es una captura de lo que se veía en ese momento: ábrela, porque «esto» o «aquí» suelen señalar algo que solo se ve ahí.") }
+    s
+}
+
+/// En una línea y sin nada que abra un enlace, una imagen o una etiqueta.
+priv fn llano(s: str) -> str {
+    nucleo.una_linea(s).replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("<", "\\<")
+}

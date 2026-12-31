@@ -6,6 +6,7 @@ priv enum Ruta {
     Salud, Estatico, Pagina, Insertar, DarClave, Video, Miniatura, Subtitulos, Estado, Comentar, Reaccionar, Visitar, PedirCodigo, Entrar
     Biblioteca, Ajustes, Crear, Tramo, Posicion, Cerrar, Lista, Cambiar, PonerClave, QuitarClave, Texto, Editar, Borrar, BorrarComentario
     Invitar, QuitarInvitado, Avisar
+    Agente, Cuadro, Novedades
 }
 
 @derive(Copy)
@@ -30,6 +31,8 @@ priv fn tabla() -> Vec<(str, Fila)> {
         ("/{id}/comentarios", Fila { ruta: .Comentar, metodo: .Post, cuerpo_max: CUERPO })
         ("/{id}/reacciones", Fila { ruta: .Reaccionar, metodo: .Post, cuerpo_max: CUERPO })
         ("/{id}/visita", Fila { ruta: .Visitar, metodo: .Post, cuerpo_max: CUERPO })
+        ("/{id}/agente", Fila { ruta: .Agente, metodo: .Get })
+        ("/{id}/cuadro/{ms}", Fila { ruta: .Cuadro, metodo: .Get })
         ("/biblioteca", Fila { ruta: .Biblioteca, metodo: .Get })
         ("/biblioteca/{id}", Fila { ruta: .Ajustes, metodo: .Get })
         ("/api/videos", Fila { ruta: .Crear, metodo: .Post, cuerpo_max: CUERPO })
@@ -47,6 +50,7 @@ priv fn tabla() -> Vec<(str, Fila)> {
         ("/api/videos/{id}/editar", Fila { ruta: .Editar, metodo: .Post, cuerpo_max: CUERPO })
         ("/api/videos/{id}", Fila { ruta: .Borrar, metodo: .Delete })
         ("/api/comentarios/{n}", Fila { ruta: .BorrarComentario, metodo: .Delete })
+        ("/api/novedades", Fila { ruta: .Novedades, metodo: .Get })
     ]
 }
 
@@ -86,7 +90,7 @@ pub layer App.OpenLoom(c: Config): http.App needs { sql.Db, std.sys.Fs, std.sys.
 }
 
 priv fn es_de_duena(r: Ruta) -> bool {
-    !(r is .Salud | .Estatico | .Pagina | .Insertar | .DarClave | .Video | .Miniatura | .Subtitulos | .Estado | .Comentar | .Reaccionar | .Visitar | .PedirCodigo | .Entrar)
+    !(r is .Salud | .Estatico | .Pagina | .Insertar | .DarClave | .Video | .Miniatura | .Subtitulos | .Estado | .Comentar | .Reaccionar | .Visitar | .PedirCodigo | .Entrar | .Agente | .Cuadro)
 }
 
 /// `None` si puede pasar. También corre antes de leer el cuerpo.

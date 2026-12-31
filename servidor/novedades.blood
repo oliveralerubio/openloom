@@ -1,0 +1,21 @@
+/// Lo nuevo para avisar en el PC, y cómo no contar a la propia dueña (spec 06, «Avisos»).
+namespace servidor
+
+priv const NO_CONTAR: str = "openloom-no-contar"
+/// Lo más que los navegadores guardan una cookie.
+priv const NO_CONTAR_S: u64 = 34_560_000
+
+priv fn novedades(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } fails { Negado, sql.Error } {
+    let hora = ahora()
+    let campos = http.Form.parse(http.query_text(req.rx, req.head))
+    let .Some(dado) = http.Form.get_cloned(campos, "desde") else { return http.Response.json(200, nucleo.Novedades { hasta: hora, videos: [] }) }
+    let desde = std.num.parse_i64(dado) catch { _ => fail Negado { estado: 400, texto: "«desde» son segundos desde 1970." } }
+    http.Response.json(200, base.novedades(desde, hora)?)
+}
+
+/// No es un permiso: falsificarla solo esconde la visita propia.
+priv fn sin_contar(move r: http.Response) -> http.Response {
+    r.with_added_header("Set-Cookie", http.Cookie.format(NO_CONTAR, "1", http.CookieOptions { max_age: .Some(NO_CONTAR_S) }) ?? "")
+}
+
+priv fn no_cuenta(req: http.Request) -> bool { http.Cookie.get(req.header("cookie") ?? "", NO_CONTAR).is_some() }

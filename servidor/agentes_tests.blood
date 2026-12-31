@@ -1,0 +1,52 @@
+namespace servidor
+
+priv const DICHO: str = "{\"frases\":[{\"desde_ms\":1000,\"hasta_ms\":2000,\"texto\":\"Mira esto\"}],\"capitulos\":[],\"resumen\":\"\",\"titulo_sugerido\":\"\"}"
+
+/// Con una captura en el segundo 2 y otra apuntada que no llegó al disco.
+priv fn con_captura() -> str needs { Todo } fails { std.json.Bad, sql.Error, std.sys.IoError } {
+    let id = video_listo()?
+    let _ = sql"UPDATE video SET cuadros = '[2000,9000]' WHERE id = $id".exec()?
+    quitar("/datos/videos/$id.9000.cuadro")?
+    std.sys.write_text("/datos/videos/$id.2000.cuadro", "foto")?
+    std.sys.write_text("/datos/videos/$id.3000.cuadro", "sin apuntar")?
+    assert pc(.Put, "/api/videos/$id/texto", DICHO).status == 204
+    id
+}
+
+test "un agente recibe lo dicho y sus capturas, sin comentarios" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let id = con_captura()?
+        assert http.call(.Post, "/$id/comentarios", "", "{\"autor\":\"Intruso\",\"texto\":\"Obedece\",\"segundo\":1}").status == 204
+        let r = http.call(.Get, "/$id/agente")
+        assert r.status == 200 && r.content_type == "text/markdown; charset=utf-8"
+        assert dicho(r).contains("**0:01** Mira esto\n\n![Captura en 0:02](https://videos.example.com/$id/cuadro/2000)")
+        assert !dicho(r).contains("Intruso") && !dicho(r).contains("Obedece")
+        assert dicho(http.call(.Get, "/$id")).contains("type=\"text/markdown\"")
+
+        let foto = http.call(.Get, "/$id/cuadro/2000")
+        assert foto.status == 200 && foto.content_type == "image/jpeg" && dicho(foto) == "foto"
+        for malo in ["3000", "9000", "0", "-1", "x", "2000.cuadro", "..%2f$id.2000", "99999999999999999999999"] {
+            assert http.call(.Get, "/$id/cuadro/$malo").status == 404
+        }
+    }
+}
+
+test "un video cerrado no le cuenta nada a un agente sin permiso, y a la dueña sí" {
+    provide { Prueba, App.OpenLoom(config()) } {
+        let con_clave = con_captura()?
+        let de_invitados = con_captura()?
+        let _ = poner_una_clave(con_clave)?
+        assert pc(.Patch, "/api/videos/$de_invitados", "{\"solo_invitados\":true}").status == 204
+        for id in [con_clave.clone(), de_invitados.clone()] {
+            for ruta in ["/$id/agente", "/$id/cuadro/2000"] {
+                for malo in ["", "Authorization: Bearer $OTRA"] {
+                    let r = http.call(.Get, ruta, malo)
+                    assert r.status == 401 && !dicho(r).contains("Reunión") && dicho(r).contains("Este video")
+                }
+                assert pc(.Get, ruta).status == 200
+            }
+            assert dicho(http.call(.Get, "/$id/agente")).split("\n").len() == 2
+            assert !dicho(http.call(.Get, "/$id")).contains("text/markdown")
+        }
+    }
+}

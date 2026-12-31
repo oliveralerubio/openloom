@@ -134,9 +134,10 @@ priv fn resumir(modelo: str, frases: Vec<nucleo.Frase>) -> Option<Propuesta> nee
     }
 }
 
-/// Todo lo que se sabe de lo dicho. `None` si no se dijo nada.
-priv fn hacer_texto(archivo: str, dir: str, modelo: str) -> Option<nucleo.Texto> needs { std.sys.Process, std.sys.Fs, Http } fails { Falla } {
-    let t = transcribir(archivo, dir)?
+/// Todo lo que se sabe de lo dicho, sin lo que se rehízo al grabar: los tiempos son los del video que se
+/// ve. `None` si no se dijo nada.
+priv fn hacer_texto(archivo: str, dir: str, modelo: str, rehecho: Vec<nucleo.Tramo>) -> Option<nucleo.Texto> needs { std.sys.Process, std.sys.Fs, Http } fails { Falla } {
+    let t = nucleo.mover_texto(transcribir(archivo, dir)?, nucleo.Cortes.de(rehecho))
     if t.frases.is_empty() { return if t.palabras.is_empty() { .None } else { .Some(t) } }
     if resumir(modelo, t.frases) is .Some(p) {
         t.resumen = p.resumen.trim()

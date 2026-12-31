@@ -1,2 +1,2 @@
-# Lo demás tiene valores de fábrica: espacio, audio, camara, clave, agente, modelo y limpiar_voz.
+# Lo demás tiene valores de fábrica: espacio, audio, camara, clave, agente, modelo, limpiar_voz y avisos ("no" los quita).
 servidor = "@SERVIDOR@"
