@@ -13,8 +13,10 @@ test "órdenes bien y mal escritas" {
     let o = Opciones { sitio: .Region, con_camara: false, audio: .Some(.Nada), espacio: "x" }
     assert interpretar("grabar --region --sin-camara --audio nada --espacio x".split(" "))? == .Grabar { o: o }
     assert interpretar("copiar 0123456789abcdefghijAB".split(" "))? == .Copiar { id: "0123456789abcdefghijAB" }
+    assert interpretar(["rehacer"])? == .Mandar { p: .Rehacer }
+    assert interpretar(["rehacer", "--cancelar"])? == .Mandar { p: .Cancelar }
     assert interpretar(["abrir"])? == .Abrir { id: "" }
-    for m in ["grabar --region --ventana", "grabar --audio", "grabar --audio radio", "grabar --camara --sin-camara", "borrar", "borrar ../x", "abrir --region", "parar ya", "bailar"] {
+    for m in ["grabar --region --ventana", "grabar --audio", "grabar --audio radio", "grabar --camara --sin-camara", "borrar", "borrar ../x", "abrir --region", "parar ya", "parar --cancelar", "bailar"] {
         assert orden(m).starts_with("mal: ")
     }
 }
@@ -22,7 +24,8 @@ test "órdenes bien y mal escritas" {
 test "configuración" {
     let c = leer_config("# hola\nservidor = \"https://t.example/\"\naudio = \"ambos\" # los dos\n\nespacio=\"uno\"\n")?
     assert c == Config { servidor: "https://t.example", audio: .Ambos, espacio: "uno" }
-    for m in ["", "servidor = \"http://t.example\"", "servidor = https://t.example", "servidor = \"https://t.example\"\naudio = \"alto\"", "servidor = \"https://t.example\"\notra = \"x\"", "servidor = \"https://t.example\" x"] {
+    assert !leer_config("servidor = \"https://t.example\"\nlimpiar_voz = \"no\"")?.limpiar_voz
+    for m in ["", "servidor = \"http://t.example\"", "servidor = https://t.example", "servidor = \"https://t.example\"\naudio = \"alto\"", "servidor = \"https://t.example\"\notra = \"x\"", "servidor = \"https://t.example\" x", "servidor = \"https://t.example\"\nlimpiar_voz = \"quizá\""] {
         assert (try leer_config(m)).is_err()
     }
 }
@@ -57,6 +60,7 @@ test "la grabadora nunca oye el micrófono si no se pidió" {
 test "lo que cuenta la burbuja" {
     assert leer_suceso("{\"evento\":\"lista\"}") is .Lista
     assert leer_suceso("{\"evento\":\"pedir\",\"que\":\"pausa\"}") is .Pide(.Pausa)
+    assert leer_suceso("{\"evento\":\"pedir\",\"que\":\"rehacer\"}") is .Pide(.Rehacer)
     assert leer_suceso("{\"evento\":\"error\",\"texto\":\"x\"}") is .Error("x")
     assert leer_suceso("{\"evento\":\"dibujando\",\"si\":true}") is .Dibujando(true)
     for l in ["", "{", "{\"evento\":\"dibujando\"}", "{\"evento\":\"pedir\",\"que\":\"volar\"}", "{\"evento\":\"otra\"}"] { assert leer_suceso(l) is .Nada }

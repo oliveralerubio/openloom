@@ -5,9 +5,19 @@ const CUENTA_MAXIMA: u64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "orden", rename_all = "lowercase")]
 pub enum Orden {
-    Contar { segundos: u64 },
-    Pausada { si: bool },
-    Dibujar { si: bool },
+    Contar {
+        segundos: u64,
+    },
+    Pausada {
+        si: bool,
+    },
+    /// Se vuelve atrás: al seguir, el tiempo irá por `ms`.
+    Atras {
+        ms: u64,
+    },
+    Dibujar {
+        si: bool,
+    },
     Salir,
 }
 
@@ -28,6 +38,8 @@ impl Orden {
 pub enum Peticion {
     Parar,
     Pausa,
+    Rehacer,
+    Cancelar,
     Reiniciar,
     Descartar,
 }
@@ -62,6 +74,10 @@ mod pruebas {
             (
                 r#"{"orden":"pausada","si":true}"#,
                 Orden::Pausada { si: true },
+            ),
+            (
+                r#"{"orden":"atras","ms":23000}"#,
+                Orden::Atras { ms: 23_000 },
             ),
             (
                 r#"{"orden":"dibujar","si":false}"#,
@@ -101,6 +117,12 @@ mod pruebas {
                     que: Peticion::Descartar,
                 },
                 r#"{"evento":"pedir","que":"descartar"}"#,
+            ),
+            (
+                Evento::Pedir {
+                    que: Peticion::Rehacer,
+                },
+                r#"{"evento":"pedir","que":"rehacer"}"#,
             ),
             (
                 Evento::Dibujando { si: true },

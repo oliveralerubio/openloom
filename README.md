@@ -4,7 +4,7 @@ Graba un pedazo de pantalla contigo hablando y, al parar, ya tienes el enlace co
 
 ![La página de un video, con su texto, capítulos y comentarios](docs/video.png)
 
-- **Al grabar:** pedazo, ventana, pantalla o solo cámara. Tu cámara sale en un círculo que se mueve. Hay cuenta atrás, pausa, reinicio y dibujo sobre la pantalla. Sube mientras grabas y, si se corta la red, sigue donde iba.
+- **Al grabar:** pedazo, ventana, pantalla o solo cámara. Tu cámara sale en un círculo que se mueve. Hay cuenta atrás, pausa, rehacer los últimos segundos, reinicio y dibujo sobre la pantalla. Sube mientras grabas y, si se corta la red, sigue donde iba.
 - **Al ver:** velocidad, subtítulos, texto que lleva a cada momento, capítulos, resumen, comentarios y reacciones. Quien mira no necesita cuenta.
 - **En tu biblioteca:** búsqueda dentro de lo dicho, espacios, recorte, contraseña, caducidad y visitas.
 

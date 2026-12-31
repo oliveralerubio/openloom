@@ -14,6 +14,10 @@ pub struct Ficha {
     pub fase: Fase,
     /// El enlace ya se copió al parar: no hace falta avisar cuando termine de subir.
     pub enlace_dado: bool,
+    /// Lo que se rehízo, con los tiempos del archivo. Una ficha anterior no lo tiene.
+    pub quitar: Vec<nucleo.Tramo> = [],
+    /// Solo se grabó el micrófono y se quiere sin ruido de fondo.
+    pub voz_sola: bool = false,
 }
 
 /// Lo que ya hizo el servidor. Solo lo escribe quien sube.

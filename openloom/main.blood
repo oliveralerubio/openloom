@@ -9,6 +9,7 @@ const AYUDA: str = """
     openloom grabar [--region|--ventana|--pantalla|--camara] [--sin-camara]
                 [--audio micro|pc|ambos|nada] [--espacio E]
     openloom parar | pausa | reiniciar | descartar | dibujar
+    openloom rehacer [--cancelar]  vuelve 5 s atrás para grabar encima; pausa sigue
     openloom lista [--espacio E]
     openloom abrir [ID] | copiar [ID] | borrar ID     sin ID, la última
     openloom subir ARCHIVO.mp4 [--espacio E]
@@ -55,6 +56,13 @@ priv fn estado(r: Rutas, json: bool) needs { std.sys.Host } {
         "subiendo" => decir("Por terminar de subir: ${s.pendientes}.")
         _ => decir("${s.estado} ${nucleo.reloj(s.segundos * 1000)} ${s.enlace}".trim())
     }
+}
+
+/// Quien rehace desde la terminal puede no tener los controles delante.
+priv fn explicar_vuelta(r: Rutas) needs { std.sys.Unix, std.sys.Net, std.sys.Stdio } fails { Falla } {
+    let .Ok(s) = try std.json.decode<Situacion>(mandar(r.control, .Estado) ?? "") else { return }
+    if s.estado != "pausada" { fail Falla { causa: "ahora no se puede rehacer" } }
+    decir("Seguirás desde ${nucleo.reloj(s.segundos * 1000)}. Para seguir, openloom pausa. Para dejarlo como estaba, openloom rehacer --cancelar.")
 }
 
 priv fn lista(mut cuenta: Cuenta, espacio: str) -> Vec<nucleo.Video> needs { std.sys.Process, Http } fails { Falla } {
@@ -133,6 +141,7 @@ priv fn ejecutar(orden: Orden) -> u8 needs { std.sys.Host, std.tasks.Tasks, Http
         .Grabar(o) => return alternar(r, o, false)?
         .Mandar(p) => {
             if mandar(r.control, p).is_none() { fail Falla { causa: "no hay ninguna grabación en curso" } }
+            if p is .Rehacer { explicar_vuelta(r)? }
             return 0
         }
         .Estado(json) => {

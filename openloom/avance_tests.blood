@@ -37,7 +37,8 @@ priv fn contestar(p: Peticion) -> Respuesta needs { std.sys.Fs } fails { std.sys
             Respuesta { estado: 204, posicion: .Some(n) }
         }
         "POST" => {
-            std.sys.Fs.write("/srv/$id.cerrado", [])?
+            let .Json(texto) = p.cuerpo else { return Respuesta { estado: 400 } }
+            std.sys.write_text("/srv/$id.cerrado", texto)?
             Respuesta { estado: 202 }
         }
         _ => {
@@ -120,5 +121,29 @@ test "una grabación a medias se rescata, y si su disco no está, espera" {
         std.sys.write_text("/otro/ausente.mp4", "abc")?
         assert sincronizar_todo()? == 0
         assert std.sys.Fs.exists("/srv/aaaaaaaaaaaaaaaaaaaaaa.cerrado")? && !std.sys.Fs.exists(sin_disco)?
+    }
+}
+
+test "al cerrar se dice lo que se rehízo, también si openloom murió grabando" {
+    provide { Equipo } {
+        preparar_equipo()?
+        std.sys.write_text("/casa/videos/muerta.mp4", "abc")?
+        let quitar: Vec<nucleo.Tramo> = [nucleo.Tramo { desde_ms: 5_000, hasta_ms: 9_000 }]
+        let _ = crear_carpeta(CASA.estado, "muerta", Ficha {
+            archivo: "/casa/videos/muerta.mp4", titulo: "muerta", espacio: "personal", fase: .Grabando, enlace_dado: false, quitar: quitar.clone(), voz_sola: true,
+        })?
+        assert sincronizar_todo()? == 0
+        let cierre = std.json.decode<nucleo.Cierre>(std.sys.Fs.read_text("/srv/mmmmmmmmmmmmmmmmmmmmmm.cerrado")?)?
+        assert cierre == nucleo.Cierre { bytes: 3, quitar: quitar, voz_sola: true }
+    }
+}
+
+test "una ficha de antes de poder rehacer se sigue leyendo" {
+    provide { Equipo } {
+        preparar_equipo()?
+        std.sys.Fs.make_dir_all("/casa/estado/vieja")?
+        std.sys.write_text("/casa/estado/vieja/grabacion.json", "{\"archivo\":\"/v.mp4\",\"titulo\":\"v\",\"espacio\":\"e\",\"fase\":\"Grabada\",\"enlace_dado\":true}")?
+        let f = leer_ficha("/casa/estado/vieja")?
+        assert f.quitar.is_empty() && !f.voz_sola && f.enlace_dado
     }
 }

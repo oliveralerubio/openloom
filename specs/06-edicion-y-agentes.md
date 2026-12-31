@@ -9,7 +9,7 @@
 | Quitar trozos | En los ajustes, marcas palabras del texto o un tramo de la cinta y desaparecen del video |
 | Silencios y muletillas | Un botón marca todos los silencios largos y otro los «eh» y «mmm». Se puede desmarcar cualquiera |
 | Tapar zonas | Dibujas un rectángulo sobre el video y eliges desde cuándo y hasta cuándo |
-| Rehacer | Un botón de los controles, mientras grabas: pausa y vuelve 5 s atrás por pulsación. Al seguir cuenta y grabas encima |
+| Rehacer | Un botón de los controles, mientras grabas: pausa y vuelve 5 s atrás por pulsación. Al seguir cuenta y grabas encima. «Cancelar» lo deja como estaba (spec 03) |
 | Voz limpia | El ruido de fondo se quita solo al preparar el video, si solo se grabó el micrófono |
 | Agentes | «Copiar para un agente» da un texto que cualquier agente entiende: lo dicho, con capturas y su hora |
 | Avisos | El PC avisa cuando alguien ve o comenta un video |
