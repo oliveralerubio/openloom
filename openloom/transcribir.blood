@@ -115,7 +115,7 @@ priv fn pregunta(frases: Vec<nucleo.Frase>) -> str {
         if p.len() > 40_000 { break }
         p.push("$i: ${frases[i].texto}\n")
     }
-    p.push("\nEn el idioma de la transcripción, escribe un título concreto de menos de 60 letras, un resumen de una a tres frases que diga qué se muestra, sin hablar del video ni de quien lo ve, y entre 2 y 8 capítulos con el número de la frase donde empieza cada uno.")
+    p.push("\nEn el idioma de la transcripción, escribe un título concreto de menos de 60 letras, un resumen de una a tres frases que diga qué se muestra, sin hablar del video ni de quien lo ve y sin dar por hecho lo que solo se pide, y entre 2 y 8 capítulos con el número de la frase donde empieza cada uno.")
     p
 }
 
