@@ -31,6 +31,16 @@ priv fn tras(linea: str, marca: str) -> Option<u64> {
     .Some((s * 1000.0).to_u64())
 }
 
+/// Un chasquido de unos milisegundos no parte un silencio en dos.
+priv fn unir(silencios: Vec<Tramo>) -> Vec<Tramo> {
+    let unidos: Vec<Tramo> = []
+    for s in silencios {
+        let ultimo = unidos.len()
+        if ultimo > 0 && s.desde < unidos[ultimo - 1].hasta + 20 { unidos[ultimo - 1].hasta = s.hasta } else { unidos.push(s) }
+    }
+    unidos
+}
+
 /// Milisegundos con voz entre dos momentos.
 priv fn voz(silencios: Vec<Tramo>, desde: u64, hasta: u64) -> u64 {
     let v = hasta - desde
@@ -60,6 +70,16 @@ priv fn cortar(silencios: Vec<Tramo>, total: u64) -> Vec<Tramo> {
     piezas
 }
 
+/// Si un subtítulo se cierra tras `palabra`, que ya es la última de `actual`.
+priv fn cierra(actual: str, palabra: str) -> bool {
+    let coma = palabra.ends_with(",") || palabra.ends_with(";") || palabra.ends_with(":")
+    acaba(palabra) || (coma && actual.len() >= 70) || actual.len() >= 100
+}
+
+priv fn acaba(palabra: str) -> bool {
+    palabra.ends_with(".") || palabra.ends_with("?") || palabra.ends_with("!") || palabra.ends_with("…")
+}
+
 /// Parte un texto en frases que caben en un subtítulo.
 priv fn partir(texto: str) -> Vec<str> {
     let frases: Vec<str> = []
@@ -68,9 +88,7 @@ priv fn partir(texto: str) -> Vec<str> {
         if palabra.is_empty() { continue }
         if !actual.is_empty() { actual.push(" ") }
         actual.push(palabra)
-        let fin = palabra.ends_with(".") || palabra.ends_with("?") || palabra.ends_with("!") || palabra.ends_with("…")
-        let coma = palabra.ends_with(",") || palabra.ends_with(";") || palabra.ends_with(":")
-        if fin || (coma && actual.len() >= 70) || actual.len() >= 100 {
+        if cierra(actual, palabra) {
             frases.push(actual.clone())
             actual = ""
         }
@@ -121,6 +139,201 @@ priv fn momento(silencios: Vec<Tramo>, pieza: Tramo, v: u64) -> u64 {
         en = s.hasta
     }
     std.num.min(en + quedan, pieza.hasta)
+}
+
+/// Lo que escribe `whisper-cli -ojf`, solo lo que se usa. Un trozo es una palabra o parte de ella.
+@derive(std.Json)
+pub struct SalidaWhisper { transcription: Vec<SalidaWhisper.Segmento> }
+
+@derive(std.Json)
+pub struct SalidaWhisper.Segmento { tokens: Vec<SalidaWhisper.Trozo> }
+
+/// `t_dtw`: hacia dónde acaba, en centésimas; -1 si no se sabe.
+@derive(std.Json)
+pub struct SalidaWhisper.Trozo { text: str, t_dtw: i64 }
+
+/// Una palabra y hacia dónde acaba, en milisegundos de su pieza.
+@derive(Eq, Show)
+pub struct Oida { texto: str, fin: u64 }
+
+/// Las palabras de una pieza. Una letra puede venir partida entre dos trozos, y así el archivo no es
+/// UTF-8: cada byte se lee como una letra y se recompone con la palabra entera.
+priv fn leer_whisper(bytes: Vec<u8>) -> Vec<Oida> fails { std.json.Bad } {
+    let sueltos = ""
+    for b in bytes { std.text.push_scalar(mut sueltos, b.to_u32()) }
+    let palabras: Vec<Oida> = []
+    for s in std.json.decode<SalidaWhisper>(sueltos)?.transcription {
+        for t in s.tokens {
+            // Marcas suyas, como [_BEG_].
+            if t.text.starts_with("[_") { continue }
+            let texto = recomponer(t.text)
+            let ultima = palabras.len()
+            // Un signo suelto («2 + 2») se queda con la palabra de antes.
+            if ultima == 0 || (t.text.starts_with(" ") && !letras(texto).is_empty()) {
+                palabras.push(Oida { texto: t.text.trim().clone(), fin: centesimas(t.t_dtw) })
+                continue
+            }
+            palabras[ultima - 1].texto.push(t.text)
+            // La coma se oye en la pausa: no alarga la palabra.
+            if !letras(texto).is_empty() { palabras[ultima - 1].fin = centesimas(t.t_dtw) }
+        }
+    }
+    let salida: Vec<Oida> = []
+    for p in palabras {
+        let texto = recomponer(p.texto)
+        if !letras(texto).is_empty() { salida.push(Oida { texto: texto, fin: p.fin }) }
+    }
+    sin_bucles(salida)
+}
+
+priv fn centesimas(t: i64) -> u64 { if t > 0 { t.to_u64() * 10 } else { 0 } }
+
+priv fn recomponer(sueltos: str) -> str {
+    let bytes: Vec<u8> = []
+    for c: u32 in sueltos.chars() { if c < 256 { bytes.push(c.to_u8()) } }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// En minúsculas y sin signos. El apóstrofo cuenta: «'em» no es «em».
+priv fn letras(texto: str) -> str {
+    let solas = ""
+    for c in std.text.lower(texto).chars() {
+        if c == 39 || c == 0x2019 || std.text.is_alphanumeric(c) || c == 0xFFFD { std.text.push_scalar(mut solas, c) }
+    }
+    solas
+}
+
+/// A veces whisper se atasca y repite lo mismo hasta llenar la pieza. Se queda la primera vez.
+priv fn sin_bucles(palabras: Vec<Oida>) -> Vec<Oida> {
+    let salida: Vec<Oida> = []
+    let i: u64 = 0
+    while i < palabras.len() {
+        let salto: u64 = 1
+        for n in 1..=(palabras.len() - i) / 3 {
+            // Hasta dónde sigue igual que `n` palabras antes.
+            let j = i + n
+            while j < palabras.len() && letras(palabras[j].texto) == letras(palabras[j - n].texto) { j += 1 }
+            // «No, no, no» lo dice cualquiera; ocho palabras de lo mismo, no.
+            if j - i >= n * 3 && j - i >= 8 {
+                for k in i..i + n { salida.push(palabras[k].clone()) }
+                salto = 0
+                i = j
+                break
+            }
+        }
+        if salto == 1 {
+            salida.push(palabras[i].clone())
+            i += 1
+        }
+    }
+    salida
+}
+
+/// «eh», «mmm», «um»… por largos que sean. No «este» ni «o sea», que también son palabras.
+priv fn es_muletilla(texto: str) -> bool {
+    let corta = ""
+    let antes: u32 = 0
+    let todas = letras(texto)
+    for c: u32 in todas.chars() {
+        if c != antes { std.text.push_scalar(mut corta, c) }
+        antes = c
+    }
+    match corta {
+        "eh" | "em" | "ehm" | "uh" | "um" | "uhm" | "hm" | "erm" => true
+        "m" => todas.len() > 1
+        _ => false
+    }
+}
+
+/// Lo que whisper se adelanta al decir dónde acaba una palabra, medido con voces de tiempos conocidos.
+const ADELANTO: u64 = 40
+/// Desde aquí una pausa separa palabras; una más corta puede ser la «c» de «activa».
+const PAUSA: u64 = 150
+/// Ninguna palabra dura más: lo de antes es ruido.
+const PALABRA_MAX: u64 = 2_000
+
+/// Dónde empieza y acaba cada palabra de una pieza. Whisper se equivoca en unas centésimas; una pausa
+/// dice el momento exacto, y es de la palabra que acaba más cerca. Sin pausa, una acaba donde empieza
+/// la otra.
+priv fn situar(oidas: Vec<Oida>, pieza: Tramo, silencios: Vec<Tramo>) -> Vec<nucleo.Palabra> {
+    let fines: Vec<u64> = []
+    for o in oidas { fines.push(std.num.min(pieza.desde + o.fin + ADELANTO, pieza.hasta)) }
+    let desde = pieza.desde
+    let pausas: Vec<Option<Tramo>> = Vec.filled(oidas.len(), .None)
+    for s in silencios {
+        if s.hasta <= pieza.desde || s.desde >= pieza.hasta { continue }
+        let hasta = std.num.min(s.hasta, pieza.hasta)
+        if s.desde <= pieza.desde {
+            desde = hasta
+            continue
+        }
+        let suya: u64 = 0
+        let lejos = std.u64.MAX
+        for i in 0..fines.len() {
+            // La que acaba después de la pausa casi siempre empezó después: cuenta el doble.
+            let d = if fines[i] < s.desde { s.desde - fines[i] } else if fines[i] > hasta { (fines[i] - hasta) * 2 } else { 0 }
+            if d < lejos {
+                suya = i
+                lejos = d
+            }
+        }
+        if fines.is_empty() || (hasta - s.desde < PAUSA && lejos > 100) { continue }
+        if pausas[suya] is .Some(p) && p.hasta - p.desde >= hasta - s.desde { continue }
+        pausas[suya] = .Some(Tramo { desde: s.desde, hasta: hasta })
+    }
+    let palabras: Vec<nucleo.Palabra> = []
+    for i in 0..oidas.len() {
+        let pausa = pausas[i] ?? Tramo { desde: fines[i], hasta: fines[i] }
+        // Deja sitio a las que faltan, aunque sea un milisegundo.
+        let tope = pieza.hasta - (oidas.len() - 1 - i)
+        let fin = std.num.min(std.num.max(pausa.desde, desde + 1), tope)
+        if fin - desde > PALABRA_MAX { desde = fin - PALABRA_MAX }
+        palabras.push(nucleo.Palabra { desde_ms: desde, hasta_ms: fin, texto: oidas[i].texto.clone(), muletilla: es_muletilla(oidas[i].texto) })
+        desde = std.num.min(std.num.max(pausa.hasta, fin), tope)
+    }
+    palabras
+}
+
+/// Los subtítulos: palabras seguidas, sin las muletillas.
+priv fn agrupar(palabras: Vec<nucleo.Palabra>) -> Vec<nucleo.Frase> {
+    let frases: Vec<nucleo.Frase> = []
+    let abierta = false
+    for p in palabras {
+        if p.muletilla {
+            // «otra vez, eh.» también acaba la frase.
+            if acaba(p.texto) { abierta = false }
+            continue
+        }
+        if abierta {
+            let f = frases.pop() ?? nucleo.Frase { desde_ms: p.desde_ms, hasta_ms: p.hasta_ms, texto: "" }
+            frases.push(nucleo.Frase { desde_ms: f.desde_ms, hasta_ms: p.hasta_ms, texto: "${f.texto} ${p.texto}" })
+        } else {
+            frases.push(nucleo.Frase { desde_ms: p.desde_ms, hasta_ms: p.hasta_ms, texto: p.texto.clone() })
+        }
+        abierta = !cierra(frases[frases.len() - 1].texto, p.texto)
+    }
+    frases
+}
+
+/// El modelo de `voxtype` según `voxtype config`: un nombre o la ruta de su archivo.
+priv fn modelo_de(config: str) -> Option<str> {
+    let dentro = false
+    for cruda in config.lines() {
+        let linea = cruda.trim()
+        if linea.starts_with("[") { dentro = linea == "[whisper]" }
+        if dentro && linea.starts_with("model = \"") {
+            let resto = linea["model = \"".len()..].clone()
+            return .Some(resto.replace("\"", ""))
+        }
+    }
+    .None
+}
+
+/// Con qué nombre conoce `whisper-cli` los tiempos de `…/ggml-large-v3-turbo-q5_0.bin`: large.v3.turbo.
+priv fn tiempos_de(archivo: str) -> str {
+    let nombre = (std.path.file_name(archivo) ?? "").replace("ggml-", "").replace(".bin", "")
+    let entero = nombre.split("-q")[0].clone()
+    entero.replace("-", ".")
 }
 
 /// Los capítulos que propone el modelo, por número de frase, con su hora. Los que no existen o
