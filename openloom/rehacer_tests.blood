@@ -1,0 +1,121 @@
+namespace openloom
+
+priv fn grabar_hasta(mut c: Cinta, ms: u64) { c.grabado = ms }
+
+priv fn tramo(desde: u64, hasta: u64) -> nucleo.Tramo { nucleo.Tramo { desde_ms: desde, hasta_ms: hasta } }
+
+test "cada pulsación vuelve 5 s, hasta el principio" {
+    let c = Cinta { grabado: 12_000 }
+    let puntos: Vec<u64> = [7_000, 2_000, 0, 0]
+    for esperado in puntos {
+        c.atras()
+        assert c.visto() == esperado
+    }
+    c.vuelta = .None
+    assert c.visto() == 12_000 && c.cortes().is_empty()
+}
+
+test "lo rehecho no se ve y el tiempo sigue desde donde se volvió" {
+    let c = Cinta { grabado: 28_000 }
+    c.atras()
+    // Parar sin seguir también lo quita.
+    assert c.cortes() == [tramo(23_000, 28_000 + MARGEN_MS)]
+    c.seguir()
+    assert c.visto() == 23_000
+    grabar_hasta(mut c, 38_000 + MARGEN_MS)
+    assert c.visto() == 33_000
+}
+
+test "volver más atrás de algo ya rehecho se lo lleva entero" {
+    let c = Cinta { grabado: 20_000 }
+    c.atras()
+    c.seguir()
+    // Visto: 15 s, más 3 de la segunda toma.
+    grabar_hasta(mut c, 23_000 + MARGEN_MS)
+    c.atras()
+    assert c.visto() == 13_000
+    c.seguir()
+    assert c.quitar == [tramo(13_000, 23_000 + 2 * MARGEN_MS)]
+    assert c.visto() == 13_000
+}
+
+test "volver después de algo ya rehecho deja los dos trozos" {
+    let c = Cinta { grabado: 20_000 }
+    c.atras()
+    c.seguir()
+    grabar_hasta(mut c, 40_000 + MARGEN_MS)
+    assert c.visto() == 35_000
+    c.atras()
+    c.seguir()
+    assert c.quitar == [tramo(15_000, 20_000 + MARGEN_MS), tramo(35_000 + MARGEN_MS, 40_000 + 2 * MARGEN_MS)]
+    assert c.visto() == 30_000
+    // Volver justo a la costura del primero lo une con lo nuevo.
+    c.vuelta = .Some(15_000)
+    assert c.cortes() == [tramo(15_000, 40_000 + 2 * MARGEN_MS)]
+}
+
+test "el reloj se corrige con lo que llega al disco y no cuenta las pausas" {
+    let ms: u64 = 1_000_000
+    let r = Reloj {}
+    r.arrancar(1_000 * ms)
+    // La grabadora empezó 600 ms tarde y cada fragmento se ve con 40 a 90 ms de retraso.
+    r.fragmento(0, 2_690 * ms)
+    r.fragmento(1_000, 3_640 * ms)
+    r.fragmento(2_000, 4_680 * ms)
+    r.parar(5_600 * ms)
+    assert r.marca(9_000 * ms) == 3_960
+    // Un fragmento rezagado no cuenta.
+    r.fragmento(3_000, 5_700 * ms)
+    r.arrancar(20_000 * ms)
+    assert r.marca(21_000 * ms) == 4_960
+    r.parar(21_000 * ms)
+    assert r.marca(0) == 4_960
+}
+
+priv fn caja(tipo: str, dentro: Vec<u8>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be((dentro.len() + 8).to_u32())
+    b.push_str(tipo)
+    b.push_bytes(dentro)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Números de 4 bytes seguidos.
+priv fn cifras_de(ns: Vec<u32>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for n in ns { b.push_u32_be(n) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn junto(partes: Vec<Vec<u8>>) -> Vec<u8> {
+    let todo: Vec<u8> = []
+    for p in partes { for b in p { todo.push(b) } }
+    todo
+}
+
+priv fn pista_mp4(n: u32, clase: u32, escala: u32) -> Vec<u8> {
+    let mdia = caja("mdia", junto([caja("mdhd", cifras_de([0, 0, 0, escala, 0])), caja("hdlr", cifras_de([0, 0, clase, 0]))]))
+    caja("trak", junto([caja("tkhd", cifras_de([0, 0, 0, n, 0])), mdia]))
+}
+
+priv fn traf(n: u32, en: u32) -> Vec<u8> {
+    caja("traf", junto([caja("tfhd", cifras_de([0, n])), caja("tfdt", cifras_de([0x0100_0000, 0, en]))]))
+}
+
+test "los fragmentos se leen de la pista de video según crece el archivo" {
+    provide { std.sys.MemFs } {
+        let sonido: u32 = 0x736F_756E
+        let video: u32 = 0x7669_6465
+        let inicio = junto([caja("ftyp", cifras_de([0])), caja("moov", junto([pista_mp4(1, sonido, 48_000), pista_mp4(2, video, 15_360)]))])
+        let uno = junto([caja("moof", junto([traf(1, 5), traf(2, 0)])), caja("mdat", cifras_de([1, 2, 3]))])
+        let dos = junto([caja("moof", junto([traf(1, 48_000), traf(2, 15_872)])), caja("mdat", cifras_de([4]))])
+        let l = Fragmentos {}
+        std.sys.Fs.write("/v.mp4", [])?
+        assert l.nuevos("/v.mp4")?.is_empty()
+        std.sys.Fs.write("/v.mp4", junto([inicio.clone(), uno.clone(), dos[0..20].to_vec()]))?
+        assert l.nuevos("/v.mp4")? == [0]
+        assert l.nuevos("/v.mp4")?.is_empty()
+        std.sys.Fs.write("/v.mp4", junto([inicio, uno, dos]))?
+        assert l.nuevos("/v.mp4")? == [1_033]
+    }
+}

@@ -5,6 +5,10 @@ namespace openloom
 pub enum Pedido {
     Parar
     Pausa
+    /// Volver 5 s atrás para grabar encima. Otra vez, 5 s más.
+    Rehacer
+    /// Dejar la vuelta atrás sin quitar nada.
+    Cancelar
     Reiniciar
     Descartar
     Dibujar
@@ -13,7 +17,7 @@ pub enum Pedido {
     Terminar
 }
 
-priv const PEDIDOS: [(str, Pedido); 6] = [("parar", .Parar), ("pausa", .Pausa), ("reiniciar", .Reiniciar), ("descartar", .Descartar), ("dibujar", .Dibujar), ("estado", .Estado)]
+priv const PEDIDOS: [(str, Pedido); 8] = [("parar", .Parar), ("pausa", .Pausa), ("rehacer", .Rehacer), ("cancelar", .Cancelar), ("reiniciar", .Reiniciar), ("descartar", .Descartar), ("dibujar", .Dibujar), ("estado", .Estado)]
 
 pub fn Pedido.leer(s: str) -> Option<Pedido> {
     for (nombre, p) in PEDIDOS { if nombre == s { return .Some(p) } }
@@ -24,6 +28,9 @@ pub fn Pedido.nombre(p: Pedido) -> str {
     for (nombre, otro) in PEDIDOS { if otro == p { return nombre.clone() } }
     "terminar"
 }
+
+/// Lo que acaba con la toma. Lo demás solo tiene sentido mientras se graba.
+pub fn Pedido.acaba(p: Pedido) -> bool { p is .Parar | .Reiniciar | .Descartar | .Terminar }
 
 /// Lo que se ve en la barra.
 @derive(std.Json, Eq, Show)

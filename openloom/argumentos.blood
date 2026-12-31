@@ -41,10 +41,12 @@ priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
         "grabar" => "--region --ventana --pantalla --camara --sin-camara --audio --espacio"
         "lista" | "subir" => "--espacio"
         "estado" => "--json"
+        "rehacer" => "--cancelar"
         _ => ""
     }
     let o = Opciones {}
     let json = false
+    let cancelar = false
     let suelto = ""
     let i: u64 = 1
     while i < args.len() {
@@ -58,6 +60,7 @@ priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
         if !admite.split(" ").contains(a) { fail mal("$orden no admite «$a»") }
         match a {
             "--json" => json = true
+            "--cancelar" => cancelar = true
             "--sin-camara" => o.con_camara = false
             "--audio" | "--espacio" => {
                 if i == args.len() || args[i].is_empty() { fail mal("falta el valor de $a") }
@@ -85,6 +88,7 @@ priv fn interpretar(args: Vec<str>) -> Orden fails { Uso } {
         "grabar" => .Grabar { o: o }
         "parar" => .Mandar { p: .Parar }
         "pausa" => .Mandar { p: .Pausa }
+        "rehacer" => .Mandar { p: if cancelar { .Cancelar } else { .Rehacer } }
         "reiniciar" => .Mandar { p: .Reiniciar }
         "descartar" => .Mandar { p: .Descartar }
         "dibujar" => .Mandar { p: .Dibujar }

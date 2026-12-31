@@ -26,6 +26,8 @@ pub struct Config {
     /// Con qué nombre se le pide a Muster: sin uno no da secretos con permisos.
     agente: str = "hermes"
     modelo: str = "qwen3.5:9b"
+    /// Quitar el ruido de fondo cuando solo se graba el micrófono.
+    limpiar_voz: bool = true
 }
 
 /// Solo líneas `nombre = "valor"`, en blanco o con `#`: es todo lo que necesita.
@@ -59,6 +61,11 @@ priv fn leer_config(texto: str) -> Config fails { Falla } {
             "clave" => c.clave = valor
             "agente" => c.agente = valor
             "modelo" => c.modelo = valor
+            "limpiar_voz" => c.limpiar_voz = match valor {
+                "si" | "sí" => true
+                "no" => false
+                _ => fail Falla { causa: "openloom.toml: limpiar_voz debe ser si o no" }
+            }
             _ => fail Falla { causa: "openloom.toml: no conozco «$nombre»" }
         }
     }

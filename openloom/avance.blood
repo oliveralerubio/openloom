@@ -63,7 +63,7 @@ priv fn pedir_paso(dir: str, f: Ficha, paso: Paso, s: Subida, mut cuenta: Cuenta
             copiar_tramo(f.archivo, desde, largo, tramo) catch { std.sys.IoError { .. } => fail SinRed { causa: "no se pudo leer ${f.archivo}" } }
             cuenta.pedir("PATCH", "$video/crudo", ["OpenLoom-Posicion: $desde"], .Archivo { ruta: tramo }, 1_800)?
         }
-        .Cerrar(bytes) => cuenta.pedir("POST", "$video/cerrar", [], .Json { texto: std.json.encode(nucleo.Cierre { bytes: bytes }) }, 60)?
+        .Cerrar(bytes) => cuenta.pedir("POST", "$video/cerrar", [], .Json { texto: std.json.encode(nucleo.Cierre { bytes: bytes, quitar: f.quitar.clone(), voz_sola: f.voz_sola }) }, 60)?
         .Borrar => cuenta.pedir("DELETE", video, [], .Nada, 30)?
         .Ilegible => fail SinRed { causa: "no se pudo leer ${f.archivo}" }
         _ => Respuesta { estado: 0 }

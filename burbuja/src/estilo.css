@@ -80,6 +80,22 @@ window.burbuja {
   color: @FONDO@;
 }
 
+.barra .destino {
+  padding: 0 4px 0 6px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+.barra button.cancelar {
+  padding: 0 10px;
+  background: alpha(@TEXTO@, 0.14);
+  font-size: 14px;
+}
+
+.barra button.cancelar:hover {
+  background: alpha(@TEXTO@, 0.24);
+}
+
 .barra button.confirmar {
   padding: 0 10px;
   background: @PELIGRO@;

@@ -1,0 +1,82 @@
+/// Lo justo de MP4 para saber en qué milisegundo empieza cada fragmento que escribe la grabadora.
+namespace openloom
+
+@derive(Copy)
+pub struct Fragmentos {
+    /// Hasta dónde se ha leído.
+    en: u64 = 0
+    pista: u64 = 0
+    /// Partes de un segundo en que cuenta la pista de video.
+    escala: u64 = 0
+}
+
+/// Los inicios de los fragmentos que han llegado desde la última vez.
+pub fn Fragmentos.nuevos(mut l: Fragmentos, archivo: str) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tam = std.sys.Fs.stat(archivo)?.len
+    let inicios: Vec<u64> = []
+    if l.en + 8 > tam { return inicios }
+    let fd = std.sys.Fs.open(archivo, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    while l.en + 8 <= tam {
+        let cabeza = std.sys.Fs.read_exact_at(fd, l.en, 8)?
+        let mide = numero(cabeza.view_of(), 0, 4)
+        if mide < 8 || l.en + mide > tam { break }
+        let tipo = std.text.from_utf8_lossy(cabeza.view_of()[4..8])
+        if tipo == "moov" || tipo == "moof" {
+            let caja = std.sys.Fs.read_exact_at(fd, l.en + 8, mide - 8)?
+            if tipo == "moov" { l.conocer(caja.view_of()) } else if l.inicio(caja.view_of()) is .Some(ms) { inicios.push(ms) }
+        }
+        l.en += mide
+    }
+    inicios
+}
+
+priv fn Fragmentos.conocer(mut l: Fragmentos, moov: [u8]) {
+    for trak in cajas(moov, "trak") {
+        for mdia in cajas(trak.view_of(), "mdia") {
+            for hdlr in cajas(mdia.view_of(), "hdlr") {
+                if hdlr.len() < 12 || hdlr.view_of()[8..12] != b"vide"[..] { continue }
+                for c in cajas(trak.view_of(), "tkhd") { l.pista = tras_fechas(c.view_of()) }
+                for c in cajas(mdia.view_of(), "mdhd") { l.escala = tras_fechas(c.view_of()) }
+            }
+        }
+    }
+}
+
+priv fn Fragmentos.inicio(l: Fragmentos, moof: [u8]) -> Option<u64> {
+    if l.escala == 0 { return .None }
+    for traf in cajas(moof, "traf") {
+        for tfhd in cajas(traf.view_of(), "tfhd") {
+            if numero(tfhd.view_of(), 4, 4) != l.pista { continue }
+            for tfdt in cajas(traf.view_of(), "tfdt") {
+                let t = numero(tfdt.view_of(), 4, if numero(tfdt.view_of(), 0, 1) == 1 { 8 } else { 4 })
+                return .Some(t * 1_000 / l.escala)
+            }
+        }
+    }
+    .None
+}
+
+/// El número que va tras las dos fechas de `tkhd` y `mdhd`, que miden 4 u 8 bytes según la versión.
+priv fn tras_fechas(caja: [u8]) -> u64 { numero(caja, if numero(caja, 0, 1) == 1 { 20 } else { 12 }, 4) }
+
+/// El contenido de cada caja de ese tipo, sin entrar en las demás.
+priv fn cajas(datos: [u8], tipo: str) -> Vec<Vec<u8>> {
+    let salen: Vec<Vec<u8>> = []
+    let en: u64 = 0
+    while en + 8 <= datos.len() {
+        let mide = numero(datos, en, 4)
+        if mide < 8 || en + mide > datos.len() { break }
+        if std.text.from_utf8_lossy(datos[en + 4..en + 8]) == tipo { salen.push(datos[en + 8..en + mide].to_vec()) }
+        en += mide
+    }
+    salen
+}
+
+/// Cero si no llega.
+priv fn numero(datos: [u8], en: u64, bytes: u64) -> u64 {
+    if en + bytes > datos.len() { return 0 }
+    let n: u64 = 0
+    for b in datos[en..en + bytes] { n = n * 256 + b.to_u64() }
+    n
+}

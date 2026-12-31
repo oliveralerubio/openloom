@@ -6,6 +6,8 @@ pub enum Remate {
     /// Guardada, pero hay que salir ya.
     Interrumpida
     Descartada
+    /// Se volvió al principio y se paró: no hay nada que subir.
+    Vacia { archivo: str }
     /// Se quitó antes de empezar.
     Nada
     Fallo { causa: str }
@@ -14,7 +16,7 @@ pub enum Remate {
 /// Cómo acaba una toma: otra vez desde cero, o del todo.
 pub enum Vuelta { Otra, Acaba { r: Remate } }
 
-pub struct Plan { fuente: Fuente, encoger: bool, audio: Audio, espacio: str, camara: str }
+pub struct Plan { fuente: Fuente, encoger: bool, audio: Audio, voz_sola: bool, espacio: str, camara: str }
 
 const CUENTA_ATRAS: u64 = 3
 
@@ -60,7 +62,7 @@ priv fn elegir(o: Opciones, monitores: Vec<Monitor>, s: Situacion, senales: std.
     let hijo = try { std.sys.spawn_io(orden, opciones)? } catch { _ => fail Falla { causa: "no está omarchy-capture-region" } }
     loop {
         if (std.sys.IoChild.try_wait(mut hijo) ?? .Some(.Unknown)).is_some() { break }
-        if pedido_de_fuera(s, senales, oyente) is .Some(p) && p != .Pausa && p != .Dibujar {
+        if pedido_de_fuera(s, senales, oyente) is .Some(p) && p.acaba() {
             std.sys.IoChild.abort(move hijo)
             return .None
         }
@@ -105,7 +107,7 @@ priv fn preparar_burbuja(p: Plan, s: Situacion, senales: std.sys.SignalWatcher, 
                 avisar_breve("Se graba sin cámara", texto)
                 return .None
             }
-            .Pide(que) if que != .Pausa && que != .Dibujar => return .Some(.Nada)
+            .Pide(que) if que.acaba() => return .Some(.Nada)
             _ => {}
         }
         if std.sys.Clock.now() > limite {
@@ -127,11 +129,17 @@ priv fn contar(s: Situacion, senales: std.sys.SignalWatcher, oyente: std.os.Fd, 
     while std.sys.Clock.now() < limite {
         match atender(s, senales, oyente, mut burbuja) {
             .Contada => return .None
-            .Pide(p) if p != .Pausa && p != .Dibujar => return .Some(p)
+            .Pide(p) if p.acaba() => return .Some(p)
             _ => {}
         }
     }
     .None
+}
+
+/// Por si `openloom` muere: la grabación se cierra con lo rehecho hasta ahora.
+priv fn apuntar(dir: str, mut f: Ficha, c: Cinta) needs { std.sys.Fs } {
+    f.quitar = c.cortes()
+    guardar_ficha(dir, f) ?? ()
 }
 
 /// Una toma de principio a fin. Al volver la grabadora está cerrada y las notificaciones como estaban.
@@ -150,22 +158,54 @@ priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys
     let g = abrir_grabadora(p.fuente, p.encoger, p.audio, f.archivo, dir)?
     s.estado = "grabando"
     let pausada = false
-    let grabado: u64 = 0
-    let antes = std.sys.Clock.now()
+    let cinta = Cinta {}
+    let reloj = Reloj {}
+    let fragmentos = Fragmentos {}
     let fin = loop {
         let suceso = atender(s, senales, oyente, mut burbuja)
         let ahora = std.sys.Clock.now()
-        if !pausada { grabado += ahora - antes }
-        antes = ahora
-        s.segundos = grabado / 1_000_000_000
+        // La grabadora tarda en empezar: el archivo aparece justo antes de la primera imagen.
+        if !reloj.empezado && largo(f.archivo).is_some() { reloj.arrancar(ahora) }
+        for inicio in fragmentos.nuevos(f.archivo) ?? [] { reloj.fragmento(inicio, ahora) }
+        cinta.grabado = reloj.marca(ahora)
+        s.segundos = cinta.visto() / 1_000
         if s.enlace.is_empty() { s.enlace = (leer_subida(dir) ?? Subida.nueva()).enlace.clone() }
         if suceso is .Pide(que) {
             match que {
-                .Pausa => {
-                    if g.pausar(!pausada) {
-                        pausada = !pausada
-                        s.estado = if pausada { "pausada" } else { "grabando" }
-                        if !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"pausada\",\"si\":$pausada}") }
+                .Pausa if pausada => {
+                    let vuelve = cinta.vuelta.is_some()
+                    // En pausa: la cuenta no queda en el archivo.
+                    if vuelve {
+                        s.estado = "contando"
+                        if contar(s, senales, oyente, mut burbuja) is .Some(pedido) { break pedido }
+                        s.estado = "pausada"
+                    }
+                    if g.pausar(false) {
+                        reloj.arrancar(std.sys.Clock.now())
+                        cinta.seguir()
+                        pausada = false
+                        s.estado = "grabando"
+                        if !vuelve && !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"pausada\",\"si\":false}") }
+                    }
+                }
+                .Pausa | .Rehacer => {
+                    if !pausada {
+                        if !g.pausar(true) { continue }
+                        reloj.parar(std.sys.Clock.now())
+                        cinta.grabado = reloj.marca(0)
+                        pausada = true
+                        s.estado = "pausada"
+                    }
+                    if que is .Rehacer { cinta.atras() }
+                    s.segundos = cinta.visto() / 1_000
+                    if !burbuja.is_empty() { burbuja[0].ordenar(if que is .Rehacer { "{\"orden\":\"atras\",\"ms\":${cinta.visto()}}" } else { "{\"orden\":\"pausada\",\"si\":true}" }) }
+                    if que is .Rehacer { apuntar(dir, mut f, cinta) }
+                }
+                .Cancelar => {
+                    if cinta.vuelta.is_some() {
+                        cinta.vuelta = .None
+                        if !burbuja.is_empty() { burbuja[0].ordenar("{\"orden\":\"pausada\",\"si\":true}") }
+                        apuntar(dir, mut f, cinta)
                     }
                 }
                 .Dibujar => { if !burbuja.is_empty() { burbuja[0].alternar_dibujo() } }
@@ -181,9 +221,13 @@ priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys
         guardar_ficha(dir, f)?
         return .Acaba { r: .Fallo { causa: queja(registro) } }
     }
+    f.quitar = cinta.cortes()
+    // Un video de menos de un segundo no se puede preparar.
+    let vacia = !f.quitar.is_empty() && cinta.visto() < 1_000
     f.fase = match fin {
         .Descartar => .Descartada
         .Reiniciar => .Apartada
+        _ if vacia => .Apartada
         _ => .Grabada
     }
     f.enlace_dado = !s.enlace.is_empty() && fin is .Parar
@@ -195,6 +239,7 @@ priv fn una_toma(r: Rutas, p: Plan, dir: str, mut s: Situacion, senales: std.sys
             .Acaba { r: .Descartada }
         }
         .Terminar => .Acaba { r: .Interrumpida }
+        _ if vacia => .Acaba { r: .Vacia { archivo: f.archivo.clone() } }
         _ => .Acaba { r: .Guardada { dir: dir.clone() } }
     }
 }
@@ -224,7 +269,8 @@ priv fn dirigir(r: Rutas, cfg: Config, o: Opciones, senales: std.sys.SignalWatch
         .Pantalla { z, .. } => pasa_de_1080(z, monitores)
         .Camara(_) => true
     }
-    let p = Plan { fuente: fuente, encoger: encoger, audio: o.audio ?? cfg.audio, espacio: if o.espacio.is_empty() { cfg.espacio.clone() } else { o.espacio.clone() }, camara: camara }
+    let audio = o.audio ?? cfg.audio
+    let p = Plan { fuente: fuente, encoger: encoger, audio: audio, voz_sola: audio is .Micro && cfg.limpiar_voz, espacio: if o.espacio.is_empty() { cfg.espacio.clone() } else { o.espacio.clone() }, camara: camara }
     std.sys.Fs.make_dir_all(r.videos)?
     let burbuja: Vec<Burbuja> = []
     defer soltar(move burbuja)
@@ -239,7 +285,7 @@ priv fn vueltas(r: Rutas, p: Plan, mut s: Situacion, senales: std.sys.SignalWatc
         s.enlace = ""
         let fecha = fecha_ahora()
         let dir = crear_carpeta(r.estado, fecha, Ficha {
-            archivo: std.path.join(r.videos, "$fecha.mp4"), titulo: titulo_de(fecha), espacio: p.espacio.clone(), fase: .Grabando, enlace_dado: false,
+            archivo: std.path.join(r.videos, "$fecha.mp4"), titulo: titulo_de(fecha), espacio: p.espacio.clone(), fase: .Grabando, enlace_dado: false, voz_sola: p.voz_sola,
         })?
         let _ = cola.send(dir.clone())
         if una_toma(r, p, dir, mut s, senales, oyente, mut burbuja)? is .Acaba(remate) { return remate.clone() }
@@ -312,6 +358,7 @@ priv fn despedir(remate: Remate) needs { std.sys.Process, std.sys.Fs, std.sys.St
         // El hilo que sube no puede retrasar un apagado: lo que falte lo hace el timer.
         .Interrumpida => std.sys.Process.exit(143)
         .Descartada => avisar("Grabación descartada", "No queda nada, ni aquí ni en línea.")
+        .Vacia(archivo) => avisar("No quedó nada que subir", "Volviste hasta el principio. La toma entera sigue en $archivo.")
         .Fallo(causa) => avisar_fallo("No se pudo grabar", causa)
         .Nada => {}
     }

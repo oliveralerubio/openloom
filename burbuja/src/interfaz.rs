@@ -173,6 +173,11 @@ impl Interfaz {
                 self.dibujar(false);
             }
             Orden::Pausada { si } => self.sesion.borrow_mut().pausar(si, ahora)?,
+            Orden::Atras { ms } => {
+                let punto = Duration::from_millis(ms);
+                self.sesion.borrow_mut().volver(punto, ahora)?;
+                self.dibujar(false);
+            }
             Orden::Dibujar { si } => self.dibujar(si),
             Orden::Salir => std::process::exit(0),
         }
@@ -207,7 +212,9 @@ impl Interfaz {
         self.barra.mostrar(Vista {
             tiempo: reloj(sesion.tiempo(ahora)),
             corre: matches!(sesion.fase(), Fase::Grabando { .. }),
-            pausada: matches!(sesion.fase(), Fase::Pausada { .. }),
+            pausada: matches!(sesion.fase(), Fase::Pausada { .. } | Fase::Atras { .. }),
+            atras: matches!(sesion.fase(), Fase::Atras { .. }),
+            al_principio: matches!(sesion.fase(), Fase::Atras { punto, .. } if punto.is_zero()),
             dibujando: self.escena.borrow().dibujando,
             por_confirmar: sesion.por_confirmar(),
         });
@@ -406,6 +413,8 @@ impl Interfaz {
         for (boton, que) in [
             (&barra.parar, Peticion::Parar),
             (&barra.pausa, Peticion::Pausa),
+            (&barra.rehacer, Peticion::Rehacer),
+            (&barra.cancelar, Peticion::Cancelar),
             (&barra.reiniciar, Peticion::Reiniciar),
         ] {
             boton.connect_clicked(move |_| emitir(&Evento::Pedir { que }));
@@ -595,17 +604,24 @@ struct Vista {
     tiempo: String,
     corre: bool,
     pausada: bool,
+    /// Se volvió atrás y falta seguir.
+    atras: bool,
+    al_principio: bool,
     dibujando: bool,
     por_confirmar: bool,
 }
 
 /// Los controles. Descartar va el último: al pedir confirmación crece hacia la
-/// derecha y ningún otro botón se mueve bajo el ratón.
+/// derecha y ningún otro botón se mueve bajo el ratón. Por lo mismo, al volver atrás solo
+/// cambia lo que hay a la derecha de rehacer, que se pulsa varias veces.
 struct Barra {
     ventana: gtk::Window,
     tiempo: gtk::Label,
     parar: gtk::Button,
     pausa: gtk::Button,
+    rehacer: gtk::Button,
+    destino: gtk::Label,
+    cancelar: gtk::Button,
     reiniciar: gtk::Button,
     dibujar: gtk::Button,
     descartar: gtk::Button,
@@ -626,6 +642,18 @@ impl Barra {
         let parar = boton("media-playback-stop-symbolic", "Parar");
         parar.add_css_class("parar");
         let pausa = boton("media-playback-pause-symbolic", "Pausar");
+        let rehacer = boton("media-seek-backward-symbolic", "Rehacer los últimos 5 s");
+        let destino = gtk::Label::builder()
+            .css_classes(["destino"])
+            .label("Seguirás desde 0:00")
+            .visible(false)
+            .build();
+        let cancelar = gtk::Button::builder()
+            .label("Cancelar")
+            .css_classes(["cancelar"])
+            .focusable(false)
+            .visible(false)
+            .build();
         let reiniciar = boton("view-refresh-symbolic", "Reiniciar");
         let dibujar = boton("document-edit-symbolic", "Dibujar");
         let descartar = boton("user-trash-symbolic", "Descartar");
@@ -650,16 +678,30 @@ impl Barra {
             .build();
         caja.append(&parar);
         caja.append(&tiempo);
-        for boton in [&pausa, &reiniciar, &dibujar, &descartar] {
+        for boton in [&pausa, &rehacer] {
+            caja.append(boton);
+        }
+        caja.append(&destino);
+        for boton in [&cancelar, &reiniciar, &dibujar, &descartar] {
             caja.append(boton);
         }
         let ventana = ventana_en(monitor, "openloom-controles");
         ventana.set_child(Some(&caja));
 
         descartar.add_css_class("confirmar");
-        let ancho_maximo = medir(&caja).ancho;
+        let por_confirmar = medir(&caja).ancho;
         descartar.remove_css_class("confirmar");
         confirmar.set_visible(false);
+        let al_volver = |si: bool| {
+            destino.set_visible(si);
+            cancelar.set_visible(si);
+            for boton in [&reiniciar, &dibujar, &descartar] {
+                boton.set_visible(!si);
+            }
+        };
+        al_volver(true);
+        let ancho_maximo = medir(&caja).ancho.max(por_confirmar);
+        al_volver(false);
         let normal = medir(&caja);
         // GTK no vuelve a medir por un cambio de clase: el alto compacto es el que fija el estilo.
         let compacta = Talla {
@@ -690,7 +732,7 @@ impl Barra {
             poner_pistas(
                 &caja,
                 lado,
-                [&parar, &pausa, &reiniciar, &dibujar, &descartar],
+                [&parar, &pausa, &rehacer, &reiniciar, &dibujar, &descartar],
             );
         }
         Barra {
@@ -698,6 +740,9 @@ impl Barra {
             tiempo,
             parar,
             pausa,
+            rehacer,
+            destino,
+            cancelar,
             reiniciar,
             dibujar,
             descartar,
@@ -712,6 +757,8 @@ impl Barra {
             return;
         }
         self.tiempo.set_label(&vista.tiempo);
+        self.destino
+            .set_label(&format!("Seguirás desde {}", vista.tiempo));
         let solo_tiempo = anterior.as_ref().is_some_and(|anterior| {
             Vista {
                 tiempo: vista.tiempo.clone(),
@@ -722,6 +769,21 @@ impl Barra {
             poner_clase(&self.tiempo, "quieto", !vista.corre);
             for boton in [&self.parar, &self.pausa, &self.reiniciar] {
                 boton.set_sensitive(vista.corre || vista.pausada);
+            }
+            self.rehacer
+                .set_sensitive((vista.corre || vista.pausada) && !vista.al_principio);
+            nombrar(
+                &self.rehacer,
+                if vista.atras {
+                    "Otros 5 s atrás"
+                } else {
+                    "Rehacer los últimos 5 s"
+                },
+            );
+            self.destino.set_visible(vista.atras);
+            self.cancelar.set_visible(vista.atras);
+            for boton in [&self.reiniciar, &self.dibujar, &self.descartar] {
+                boton.set_visible(!vista.atras);
             }
             let (icono, texto) = if vista.pausada {
                 ("media-playback-start-symbolic", "Seguir")
@@ -776,7 +838,7 @@ fn nombrar(boton: &gtk::Button, texto: &str) {
 
 /// Pistas propias en vez de las de GTK: aquellas pueden abrirse encima de la zona y saldrían en
 /// el video. Estas siempre van hacia el lado contrario.
-fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 5]) {
+fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 6]) {
     let texto = gtk::Label::new(None);
     let pista = gtk::Popover::builder()
         .css_classes(["pista"])
@@ -869,7 +931,8 @@ fn poner_pistas(caja: &gtk::Box, lado: Lado, botones: [&gtk::Button; 5]) {
             #[strong]
             pista,
             move |boton| {
-                if pista.is_visible() {
+                let encima = boton.state_flags().contains(gtk::StateFlags::PRELIGHT);
+                if pista.is_visible() && encima {
                     texto.set_label(&boton.widget_name());
                 }
             }

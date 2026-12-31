@@ -1,0 +1,101 @@
+/// Rehacer lo último sin tocar el archivo, que solo crece y ya se está subiendo: se apunta qué
+/// trozos sobran y el servidor los quita. Hay dos tiempos, en milisegundos: el del archivo y el
+/// «visto», el que tendrá quien mire el video ya sin esos trozos.
+namespace openloom
+
+const ATRAS_MS: u64 = 5_000
+/// El reloj va un poco por detrás del archivo. Se quita esto de más para que no asome lo rehecho.
+const MARGEN_MS: u64 = 150
+
+pub struct Cinta {
+    /// Lo que lleva el archivo.
+    grabado: u64 = 0
+    /// Ordenados y sin tocarse.
+    quitar: Vec<nucleo.Tramo> = []
+    /// Desde qué punto de lo visto se seguirá, si se ha vuelto atrás.
+    vuelta: Option<u64> = .None
+}
+
+/// Lo que durará el video si se deja aquí.
+pub fn Cinta.visto(c: Cinta) -> u64 { c.vuelta ?? visto_en(c.quitar, c.grabado) }
+
+pub fn Cinta.atras(mut c: Cinta) {
+    let v = c.visto()
+    c.vuelta = .Some(v - std.num.min(v, ATRAS_MS))
+}
+
+/// Lo que sobra si se deja aquí, contando con la vuelta atrás aunque aún no se haya seguido.
+pub fn Cinta.cortes(c: Cinta) -> Vec<nucleo.Tramo> {
+    let .Some(punto) = c.vuelta else { return c.quitar.clone() }
+    let desde = en_archivo(c.quitar, punto)
+    let hasta = c.grabado + MARGEN_MS
+    let quedan: Vec<nucleo.Tramo> = []
+    for t in c.quitar {
+        if t.desde_ms < desde { quedan.push(t) } else { hasta = std.num.max(hasta, t.hasta_ms) }
+    }
+    quedan.push(nucleo.Tramo { desde_ms: desde, hasta_ms: hasta })
+    quedan
+}
+
+pub fn Cinta.seguir(mut c: Cinta) {
+    c.quitar = c.cortes()
+    c.vuelta = .None
+}
+
+priv fn visto_en(quitar: Vec<nucleo.Tramo>, archivo: u64) -> u64 {
+    let v = archivo
+    for t in quitar { if t.desde_ms < archivo { v -= std.num.min(t.hasta_ms, archivo) - t.desde_ms } }
+    v
+}
+
+/// En la costura de un trozo quitado, donde empieza: así volver justo ahí se lo lleva entero.
+priv fn en_archivo(quitar: Vec<nucleo.Tramo>, visto: u64) -> u64 {
+    let en = visto
+    for t in quitar { if en > t.desde_ms { en += t.hasta_ms - t.desde_ms } }
+    en
+}
+
+/// Cuánto lleva el archivo. Se cuenta con el reloj del equipo y se corrige con los fragmentos que
+/// van llegando al disco, porque la grabadora tarda en empezar, en pausar y en seguir.
+@derive(Copy)
+pub struct Reloj {
+    empezado: bool = false
+    base: i64 = 0
+    /// Desde cuándo corre, en nanosegundos.
+    corre: Option<u64> = .None
+    /// Lo que marcaba al aparecer el último fragmento, que acaba donde empieza el siguiente.
+    previo: Option<i64> = .None
+    /// Lo que se adelanta al archivo. Vale el mínimo: lo demás es lo que se tardó en mirar.
+    sobra: Option<i64> = .None
+}
+
+pub fn Reloj.arrancar(mut r: Reloj, ahora: u64) {
+    r.empezado = true
+    r.corre = .Some(ahora)
+}
+
+pub fn Reloj.marca(r: Reloj, ahora: u64) -> u64 { std.num.max(r.lleva(ahora), 0).to_u64() }
+
+priv fn Reloj.lleva(r: Reloj, ahora: u64) -> i64 {
+    match r.corre {
+        .Some(desde) => r.base + ((ahora - desde) / 1_000_000).to_i64()
+        .None => r.base
+    }
+}
+
+/// Ha aparecido un fragmento que empieza en `inicio`. En pausa solo llegan rezagados.
+pub fn Reloj.fragmento(mut r: Reloj, inicio: u64, ahora: u64) {
+    if r.corre.is_none() { return }
+    if r.previo is .Some(p) {
+        let sobra = p - inicio.to_i64()
+        r.sobra = .Some(std.num.min(r.sobra ?? sobra, sobra))
+    }
+    r.previo = .Some(r.lleva(ahora))
+}
+
+pub fn Reloj.parar(mut r: Reloj, ahora: u64) {
+    r.base = r.lleva(ahora) - (r.sobra ?? 0)
+    r.corre = .None
+    r.previo = .None
+    r.sobra = .None
+}

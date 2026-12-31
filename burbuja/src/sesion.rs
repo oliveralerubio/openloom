@@ -8,10 +8,27 @@ const DOBLE_CLIC: Duration = Duration::from_millis(400);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fase {
     Esperando,
-    Contando { fin: Instant },
-    Despejando { desde: Instant },
-    Grabando { desde: Instant, antes: Duration },
-    Pausada { total: Duration },
+    /// `antes` es lo que ya marcaba el tiempo: cero, salvo al rehacer.
+    Contando {
+        fin: Instant,
+        antes: Duration,
+    },
+    Despejando {
+        desde: Instant,
+        antes: Duration,
+    },
+    Grabando {
+        desde: Instant,
+        antes: Duration,
+    },
+    Pausada {
+        total: Duration,
+    },
+    /// En pausa y con intención de seguir desde `punto`, antes de `total`.
+    Atras {
+        punto: Duration,
+        total: Duration,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +60,21 @@ impl Sesion {
         self.armado = None;
         self.fase = Fase::Contando {
             fin: ahora + Duration::from_secs(segundos),
+            antes: match self.fase {
+                Fase::Atras { punto, .. } => punto,
+                _ => Duration::ZERO,
+            },
         };
+    }
+
+    pub fn volver(&mut self, punto: Duration, ahora: Instant) -> Result<(), String> {
+        let total = match self.fase {
+            Fase::Grabando { .. } | Fase::Pausada { .. } => self.tiempo(ahora),
+            Fase::Atras { total, .. } => total,
+            _ => return Err("no hay grabación que rehacer".into()),
+        };
+        self.fase = Fase::Atras { punto, total };
+        Ok(())
     }
 
     pub fn pausar(&mut self, si: bool, ahora: Instant) -> Result<(), String> {
@@ -51,6 +82,7 @@ impl Sesion {
             (Fase::Grabando { .. }, true) => Fase::Pausada {
                 total: self.tiempo(ahora),
             },
+            (Fase::Atras { total, .. }, true) => Fase::Pausada { total },
             (Fase::Pausada { total }, false) => Fase::Grabando {
                 desde: ahora,
                 antes: total,
@@ -70,14 +102,17 @@ impl Sesion {
             self.armado = None;
         }
         match self.fase {
-            Fase::Contando { fin } if ahora >= fin => {
-                self.fase = Fase::Despejando { desde: ahora };
+            Fase::Contando { fin, antes } if ahora >= fin => {
+                self.fase = Fase::Despejando {
+                    desde: ahora,
+                    antes,
+                };
                 false
             }
-            Fase::Despejando { desde } if ahora.duration_since(desde) >= DESPEJE => {
+            Fase::Despejando { desde, antes } if ahora.duration_since(desde) >= DESPEJE => {
                 self.fase = Fase::Grabando {
                     desde: ahora,
-                    antes: Duration::ZERO,
+                    antes,
                 };
                 true
             }
@@ -87,7 +122,7 @@ impl Sesion {
 
     pub fn numero(&self, ahora: Instant) -> Option<u64> {
         match self.fase {
-            Fase::Contando { fin } if fin > ahora => {
+            Fase::Contando { fin, .. } if fin > ahora => {
                 Some((fin - ahora).as_millis().div_ceil(1000) as u64)
             }
             _ => None,
@@ -98,7 +133,9 @@ impl Sesion {
         match self.fase {
             Fase::Grabando { desde, antes } => antes + ahora.duration_since(desde),
             Fase::Pausada { total } => total,
-            Fase::Esperando | Fase::Contando { .. } | Fase::Despejando { .. } => Duration::ZERO,
+            Fase::Atras { punto, .. } => punto,
+            Fase::Contando { antes, .. } | Fase::Despejando { antes, .. } => antes,
+            Fase::Esperando => Duration::ZERO,
         }
     }
 
@@ -184,6 +221,42 @@ mod pruebas {
         s.contar(3, t + ms(9000));
         assert_eq!(s.tiempo(t + ms(9500)), Duration::ZERO);
         assert_eq!(s.numero(t + ms(9500)), Some(3));
+    }
+
+    #[test]
+    fn al_rehacer_se_cuenta_y_el_tiempo_sigue_desde_el_punto() {
+        let t = Instant::now();
+        let mut s = grabando(t);
+        s.volver(ms(4000), t + ms(9000)).unwrap();
+        s.volver(ms(0), t + ms(9500)).unwrap();
+        s.volver(ms(2000), t + ms(9900)).unwrap();
+        assert_eq!(s.tiempo(t + ms(20_000)), ms(2000));
+        s.contar(3, t + ms(20_000));
+        assert_eq!(s.numero(t + ms(20_000)), Some(3));
+        assert_eq!(s.tiempo(t + ms(21_000)), ms(2000));
+        assert!(!s.avanzar(t + ms(23_000)));
+        assert!(s.avanzar(t + ms(23_100)));
+        assert_eq!(s.tiempo(t + ms(24_100)), ms(3000));
+    }
+
+    #[test]
+    fn cancelar_la_vuelta_deja_la_pausa_donde_estaba() {
+        let t = Instant::now();
+        let mut s = grabando(t);
+        let t = t + DESPEJE;
+        s.volver(ms(4000), t + ms(9000)).unwrap();
+        s.volver(ms(0), t + ms(12_000)).unwrap();
+        s.pausar(true, t + ms(15_000)).unwrap();
+        assert_eq!(s.fase(), Fase::Pausada { total: ms(9000) });
+    }
+
+    #[test]
+    fn no_se_rehace_lo_que_no_graba() {
+        let t = Instant::now();
+        let mut s = Sesion::nueva();
+        assert!(s.volver(ms(0), t).is_err());
+        s.contar(3, t);
+        assert!(s.volver(ms(0), t).is_err());
     }
 
     #[test]
